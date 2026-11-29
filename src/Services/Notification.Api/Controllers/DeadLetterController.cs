@@ -56,6 +56,7 @@ public class DeadLetterController(RabbitMqConnection rabbit) : ControllerBase
 
         var dlq = queue + ".dlq";
         var messages = new List<object>();
+        var deliveryTags = new List<ulong>();
 
         for (var i = 0; i < 20; i++)
         {
@@ -71,8 +72,13 @@ public class DeadLetterController(RabbitMqConnection rabbit) : ControllerBase
                 body = Encoding.UTF8.GetString(message.Body.ToArray())
             });
 
-            channel.BasicNack(message.DeliveryTag, false, true);
+            deliveryTags.Add(message.DeliveryTag);
         }
+
+        // Keep fetched deliveries unacked until reading is complete so BasicGet
+        // advances to distinct messages. Requeue all of them after inspection.
+        foreach (var deliveryTag in deliveryTags)
+            channel.BasicNack(deliveryTag, false, true);
 
         return Ok(new
         {

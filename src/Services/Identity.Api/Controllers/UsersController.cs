@@ -18,6 +18,30 @@ public class UsersController(
     IdentityDbContext db,
     IConfiguration configuration) : ControllerBase
 {
+    [HttpGet("me")]
+    public async Task<IActionResult> Me()
+    {
+        var id = Guid.Parse(User.FindFirstValue("sub")!);
+        var user = await db.Users
+            .Include(x => x.Profile)
+            .FirstOrDefaultAsync(x => x.Id == id);
+
+        if (user is null)
+            return NotFound();
+
+        return Ok(new
+        {
+            user.Id,
+            user.Email,
+            user.Role,
+            user.Status,
+            user.Profile?.FullName,
+            user.Profile?.Phone,
+            user.Profile?.Skills,
+            user.Profile?.Bio
+        });
+    }
+
     [HttpGet("admin-ping")]
     [Authorize(Policy = Policies.AdminOnly)]
     public IActionResult AdminPing() => Ok("admin ok");
