@@ -35,7 +35,7 @@ else
             <tr>
                 <td>@c.Title</td><td>@c.TotalAmount.ToString("N0") ₫</td>
                 <td><span class="badge bg-secondary">@ContractApiService.StatusText(c.Status)</span></td>
-                <td>v@c.CurrentVersion</td>
+                <td>@($"v{c.CurrentVersion}")</td>
                 <td>@(c.Status == "Draft" ? c.ExpiresAt.ToLocalTime().ToString("dd/MM/yyyy HH:mm") : "")</td>
                 <td><a class="btn btn-outline-primary btn-sm" href="hop-dong/@c.Id">Mở</a></td>
             </tr>

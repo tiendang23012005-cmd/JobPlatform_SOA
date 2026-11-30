@@ -70,7 +70,7 @@ services:
       ConnectionStrings__Default: "Server=sqlserver;Database=ContractDb;User Id=sa;Password=${SA_PASSWORD};TrustServerCertificate=True"
       Jwt__Key: "${JWT_KEY}"
       RabbitMq__Host: rabbitmq
-      ASPNETCORE_ENVIRONMENT: "Development"
+      ASPNETCORE_ENVIRONMENT: "${CONTRACT_ENVIRONMENT:-Production}"
     ports: ["5003:8080"]
 
   payment-api:

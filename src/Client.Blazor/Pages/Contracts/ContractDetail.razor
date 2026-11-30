@@ -2,6 +2,7 @@
 @attribute [Authorize]
 @inject ContractApiService Api
 @inject AuthenticationStateProvider Auth
+@inject IConfiguration Configuration
 
 <PageTitle>Chi tiết hợp đồng · JobPlatform</PageTitle>
 @if (error is not null) { <div class="alert alert-danger">@error</div> }
@@ -11,7 +12,7 @@ else
 {
     <div class="d-flex justify-content-between flex-wrap gap-2 mb-3">
         <div><h2 class="fw-bold mb-1">@c.Title</h2>
-            <span class="badge bg-secondary">@ContractApiService.StatusText(c.Status)</span> <span class="text-muted">· phiên bản v@c.CurrentVersion</span></div>
+            <span class="badge bg-secondary">@ContractApiService.StatusText(c.Status)</span> <span class="text-muted">· phiên bản @($"v{c.CurrentVersion}")</span></div>
         <a class="btn btn-outline-secondary align-self-start" href="hop-dong">← Danh sách</a>
     </div>
 
@@ -45,8 +46,12 @@ else
     @if (c.Status == "Active" && !c.DepositHeld)
     {
         <div class="alert alert-warning">Freelancer chưa đặt cọc nên chưa thể bắt đầu (ký quỹ/đặt cọc làm ở lượt 5).
-            @* TODO(LUOT-5): XÓA nút DEV *@
-            <button class="btn btn-sm btn-dark ms-2" @onclick="DevFund">[DEV] Giả lập Funded</button></div>
+            @if (isEmployer && Configuration.GetValue<bool>("ContractMockEnabled"))
+            {
+                @* TODO(LUOT-5): XÓA nút DEV *@
+                <button class="btn btn-sm btn-dark ms-2" disabled="@busy" @onclick="DevFund">[DEV] Giả lập Funded</button>
+            }
+        </div>
     }
 
     <h5 class="fw-bold">Milestone</h5>
