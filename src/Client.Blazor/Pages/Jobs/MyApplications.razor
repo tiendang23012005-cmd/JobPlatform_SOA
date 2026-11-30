@@ -325,9 +325,7 @@
 
                                 <td>
 
-                                    @application.CreatedAt
-                                        .ToLocalTime()
-                                        .ToString("dd/MM/yyyy HH:mm")
+                                    @(application.CreatedAt.ToLocalTime().ToString("dd/MM/yyyy HH:mm"))
 
                                 </td>
 
@@ -426,9 +424,7 @@
 
                     <p>
 
-                        @selectedApplication.CreatedAt
-                            .ToLocalTime()
-                            .ToString("dd/MM/yyyy HH:mm")
+                        @(selectedApplication.CreatedAt.ToLocalTime().ToString("dd/MM/yyyy HH:mm"))
 
                     </p>
 

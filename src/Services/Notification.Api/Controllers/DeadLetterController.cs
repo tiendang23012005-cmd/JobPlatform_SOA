@@ -3,6 +3,7 @@ using System.Text;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using RabbitMQ.Client;
+using RabbitMQ.Client.Exceptions;
 using Shared.Infrastructure.Messaging;
 
 namespace Notification.Api.Controllers;
@@ -26,21 +27,34 @@ public class DeadLetterController(RabbitMqConnection rabbit) : ControllerBase
     [HttpGet]
     public IActionResult GetQueues()
     {
-        using var channel = rabbit.CreateChannel();
-
+        // Mỗi queue dùng một channel riêng: QueueDeclarePassive ném lỗi và đóng
+        // channel nếu DLQ chưa tồn tại (consumer chưa khởi động), nên không để
+        // một queue thiếu làm hỏng cả danh sách.
         var result = Queues.Select(item =>
         {
             var dlq = item.Value + ".dlq";
-            var info = channel.QueueDeclarePassive(dlq);
+            uint count = 0;
+            var exists = true;
+
+            try
+            {
+                using var channel = rabbit.CreateChannel();
+                count = channel.QueueDeclarePassive(dlq).MessageCount;
+            }
+            catch (OperationInterruptedException)
+            {
+                exists = false;
+            }
 
             return new
             {
                 name = item.Key,
                 queue = item.Value,
                 deadLetterQueue = dlq,
-                messageCount = info.MessageCount
+                messageCount = count,
+                exists
             };
-        });
+        }).ToList();
 
         return Ok(result);
     }
