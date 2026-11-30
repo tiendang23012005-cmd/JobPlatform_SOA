@@ -1,3 +1,4 @@
+
 x-service: &svc
   restart: unless-stopped
   depends_on:
@@ -25,9 +26,13 @@ services:
   rabbitmq:
     image: rabbitmq:3-management
     restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: "${RABBITMQ_USER:?Set RABBITMQ_USER in .env}"
+      RABBITMQ_DEFAULT_PASS: "${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env}"
     ports: ["5672:5672", "15672:15672"]
+    volumes: ["rabbitmqdata:/var/lib/rabbitmq"]
     healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
       interval: 10s
       timeout: 10s
       retries: 10
@@ -43,6 +48,10 @@ services:
       ConnectionStrings__Default: "Server=sqlserver;Database=IdentityDb;User Id=sa;Password=${SA_PASSWORD};TrustServerCertificate=True"
       Jwt__Key: "${JWT_KEY}"
       RabbitMq__Host: rabbitmq
+      RabbitMq__Port: 5672
+      RabbitMq__User: "${RABBITMQ_USER:?Set RABBITMQ_USER in .env}"
+      RabbitMq__Password: "${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env}"
+      InternalApi__Key: "${INTERNAL_API_KEY:?Set INTERNAL_API_KEY in .env}"
     ports: ["5001:8080"]
 
   job-api:
@@ -56,6 +65,9 @@ services:
       ConnectionStrings__Default: "Server=sqlserver;Database=JobDb;User Id=sa;Password=${SA_PASSWORD};TrustServerCertificate=True"
       Jwt__Key: "${JWT_KEY}"
       RabbitMq__Host: rabbitmq
+      RabbitMq__Port: 5672
+      RabbitMq__User: "${RABBITMQ_USER:?Set RABBITMQ_USER in .env}"
+      RabbitMq__Password: "${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env}"
       Services__Identity: "http://identity-api:8080/"
     ports: ["5002:8080"]
 
@@ -70,6 +82,9 @@ services:
       ConnectionStrings__Default: "Server=sqlserver;Database=ContractDb;User Id=sa;Password=${SA_PASSWORD};TrustServerCertificate=True"
       Jwt__Key: "${JWT_KEY}"
       RabbitMq__Host: rabbitmq
+      RabbitMq__Port: 5672
+      RabbitMq__User: "${RABBITMQ_USER:?Set RABBITMQ_USER in .env}"
+      RabbitMq__Password: "${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env}"
       ASPNETCORE_ENVIRONMENT: "Development"
     ports: ["5003:8080"]
 
@@ -85,6 +100,9 @@ services:
       ConnectionStrings__Default: "Server=sqlserver;Database=PaymentDb;User Id=sa;Password=${SA_PASSWORD};TrustServerCertificate=True"
       Jwt__Key: "${JWT_KEY}"
       RabbitMq__Host: rabbitmq
+      RabbitMq__Port: 5672
+      RabbitMq__User: "${RABBITMQ_USER:?Set RABBITMQ_USER in .env}"
+      RabbitMq__Password: "${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env}"
       Services__Identity: "http://identity-api:8080/"
       ASPNETCORE_ENVIRONMENT: "${PAYMENT_ENVIRONMENT:-Production}"
       PaymentSimulator__Enabled: "${PAYMENT_SIMULATOR_ENABLED:-false}"
@@ -103,6 +121,11 @@ services:
       ConnectionStrings__Default: "Server=sqlserver;Database=NotificationDb;User Id=sa;Password=${SA_PASSWORD};TrustServerCertificate=True"
       Jwt__Key: "${JWT_KEY}"
       RabbitMq__Host: rabbitmq
+      RabbitMq__Port: 5672
+      RabbitMq__User: "${RABBITMQ_USER:?Set RABBITMQ_USER in .env}"
+      RabbitMq__Password: "${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env}"
+      Services__Identity: "http://identity-api:8080/"
+      InternalApi__Key: "${INTERNAL_API_KEY:?Set INTERNAL_API_KEY in .env}"
       Smtp__Host: "${SMTP_HOST:-}"
       Smtp__Port: "${SMTP_PORT:-587}"
       Smtp__User: "${SMTP_USER:-}"
@@ -124,3 +147,4 @@ services:
 
 volumes:
   sqldata: {}
+  rabbitmqdata: {}
