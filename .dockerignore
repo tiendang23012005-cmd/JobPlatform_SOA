@@ -3,3 +3,7 @@
 .git
 .vs
 .env
+.local
+**/*.bak
+**/*.trn
+**/*.pfx

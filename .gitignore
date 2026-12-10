@@ -2,5 +2,9 @@ bin/
 obj/
 .vs/
 .env
+/.local/
+*.bak
+*.trn
+*.pfx
 *.user
 .vscode/, *.suo, TestResults/.
