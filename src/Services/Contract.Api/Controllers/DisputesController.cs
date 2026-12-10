@@ -7,14 +7,14 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Shared.Contracts.Constants;
+using Shared.Contracts.Contracts;
 using Shared.Contracts.Payments;
 using Shared.Infrastructure.Extensions;
 
 namespace Contract.Api.Controllers;
 
-public record OpenCaseRequest(Guid ContractId, CaseKind Kind, Guid? MilestoneId,
-    [Required, StringLength(80)] string Category, [Required, StringLength(1000)] string Reason,
-    [StringLength(4000)] string? Description, string? EvidenceUrl, bool Unilateral, SettlementPlan? Plan);
+public record OpenCaseRequest(Guid ContractId, CaseKind? Kind, Guid? MilestoneId,
+    string? Category, string? Reason, string? Description, string? EvidenceUrl, bool Unilateral, SettlementPlan? Plan);
 public record CaseProposalRequest([Required, StringLength(1000)] string Reason, int Version, SettlementPlan Plan);
 public record CaseResponseRequest(int Version, bool Accept, [Required, StringLength(1000)] string Reason);
 public record CaseEvidenceRequest([Required, StringLength(4000)] string Description, [Required] string Url);
@@ -52,28 +52,45 @@ public sealed class DisputesController(ContractDbContext db) : ControllerBase
         return item is null || !IsAdmin && !IsParticipant(item.Contract) ? NotFound() : Ok(View(item));
     }
 
-    [HttpPost]
+    [HttpPost, Authorize(Roles = Roles.Employer + "," + Roles.Freelancer)]
+    [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> Open(OpenCaseRequest r, CancellationToken ct)
     {
-        if (!Enum.IsDefined(r.Kind) || !ContractCases.ValidEvidence(r.EvidenceUrl)) return BadRequest();
+        if (r.ContractId == Guid.Empty) ModelState.AddModelError("contractId", OpenCaseValidation.ContractId);
+        if (r.Kind is null || !Enum.IsDefined(r.Kind.Value)) ModelState.AddModelError("kind", OpenCaseValidation.Kind);
+        if (r.MilestoneId == Guid.Empty) ModelState.AddModelError("milestoneId", OpenCaseValidation.MilestoneId);
+        AddInputError("category", OpenCaseRules.CategoryError(r.Category));
+        AddInputError("reason", OpenCaseRules.ReasonError(r.Reason));
+        AddInputError("description", OpenCaseRules.DescriptionError(r.Description));
+        AddInputError("evidenceUrl", OpenCaseRules.EvidenceUrlError(r.EvidenceUrl));
+        if (!ModelState.IsValid) return ValidationProblem(title: OpenCaseValidation.Title, modelStateDictionary: ModelState);
+
+        var kind = r.Kind!.Value;
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await db.LockContractAsync(r.ContractId, ct);
         var c = await db.Contracts.Include(x => x.Milestones).SingleOrDefaultAsync(x => x.Id == r.ContractId, ct);
-        if (c is null || !IsParticipant(c)) return NotFound();
-        if (r.MilestoneId is Guid milestoneId && !c.Milestones.Any(x => x.Id == milestoneId)) return BadRequest();
-        if (c.Status != ContractStatus.Active || c.InDispute || await db.Cases.AnyAsync(x => x.ContractId == c.Id && x.IsOpen, ct))
-            return Conflict(new { error = "Chỉ mở một hồ sơ cho hợp đồng đang hiệu lực." });
-        if (r.Kind == CaseKind.Cancellation && (r.Unilateral
+        if (c is null || !IsParticipant(c)) return NotFound(new { error = "Không tìm thấy hợp đồng." });
+        if (r.MilestoneId is Guid milestoneId && !c.Milestones.Any(x => x.Id == milestoneId))
+        {
+            ModelState.AddModelError("milestoneId", "Milestone đã chọn không thuộc hợp đồng này.");
+            return ValidationProblem(title: OpenCaseValidation.Title, modelStateDictionary: ModelState);
+        }
+        if (c.Status != ContractStatus.Active)
+            return Conflict(new { error = "Chỉ mở hồ sơ khi hợp đồng đang hiệu lực." });
+        if (c.InDispute || await db.Cases.AnyAsync(x => x.ContractId == c.Id && x.IsOpen, ct))
+            return Conflict(new { error = "Hợp đồng đã có hồ sơ đang xử lý. Vui lòng mở hồ sơ hiện có." });
+        if (kind == CaseKind.Cancellation && (r.Unilateral
                 ? c.DepositHeld || c.Milestones.Any(m => m.Status != MilestoneStatus.Pending)
                 : !ContractCases.ValidPlan(c, r.Plan)))
             return Conflict(new { error = "Cần thỏa thuận hợp lệ hoặc mở tranh chấp khi hợp đồng đã giữ tiền hay bắt đầu." });
         var item = new ContractCase { Contract = c, ContractId = c.Id, MilestoneId = r.MilestoneId, OpenedBy = Actor,
-            Kind = r.Kind, Category = r.Category.Trim(), Reason = r.Reason.Trim(), Description = r.Description?.Trim() ?? "",
-            PlanJson = r.Kind == CaseKind.Cancellation && !r.Unilateral ? JsonSerializer.Serialize(r.Plan) : null,
+            Kind = kind, Category = r.Category!.Trim(), Reason = r.Reason!.Trim(), Description = r.Description?.Trim() ?? "",
+            PlanJson = kind == CaseKind.Cancellation && !r.Unilateral ? JsonSerializer.Serialize(r.Plan) : null,
             ProposedBy = Actor, Phase = CasePhase.Proposed };
         db.Cases.Add(item);
-        ContractCases.Audit(item, Actor, "Opened", item.Reason, r.EvidenceUrl);
-        if (r.Kind == CaseKind.Dispute)
+        var evidenceUrl = string.IsNullOrWhiteSpace(r.EvidenceUrl) ? null : r.EvidenceUrl.Trim();
+        ContractCases.Audit(item, Actor, "Opened", item.Reason, evidenceUrl);
+        if (kind == CaseKind.Dispute)
         {
             ContractCases.Send(db, item, FinancialCaseAction.Hold, Correlation);
             ContractCases.Publish(db, item, FundEventKind.DisputeOpened, Correlation);
@@ -82,6 +99,11 @@ public sealed class DisputesController(ContractDbContext db) : ControllerBase
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
         return CreatedAtAction(nameof(Detail), new { id = item.Id }, View(item));
+    }
+
+    private void AddInputError(string field, string? error)
+    {
+        if (error is not null) ModelState.AddModelError(field, error);
     }
 
     [HttpPut("{id:guid}/proposal")]

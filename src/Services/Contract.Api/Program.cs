@@ -1,4 +1,5 @@
 using Contract.Api.Consumers;
+using Contract.Api.Controllers;
 using Contract.Api.Data;
 using Contract.Api.Options;
 using Contract.Api.Services;
@@ -12,7 +13,8 @@ using Shared.Contracts.Payments;
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddControllers().AddJsonOptions(o =>
-    o.JsonSerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter())); // enum trả về dạng chữ
+    o.JsonSerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter())) // enum trả về dạng chữ
+    .ConfigureApiBehaviorOptions(OpenCaseValidation.Configure);
 builder.Services.AddSwaggerWithJwt();
 builder.Services.AddDbContext<ContractDbContext>(o => o.UseSqlServer(builder.Configuration.GetConnectionString("Default")));
 builder.Services.AddHealthChecks().AddDbContextCheck<ContractDbContext>();

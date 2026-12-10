@@ -41,6 +41,14 @@ public class ContractVm
     public List<MilestoneVm> Milestones { get; set; } = [];
 }
 
+public sealed record OpenCasePayload(Guid ContractId, string Kind, Guid? MilestoneId, string Category,
+    string Reason, string? Description, string? EvidenceUrl, bool Unilateral, SettlementPlan? Plan);
+
+public sealed class OpenCaseInputException(string message, IReadOnlyDictionary<string, string[]> errors) : Exception(message)
+{
+    public IReadOnlyDictionary<string, string[]> Errors { get; } = errors;
+}
+
 public class ContractApiService(HttpClient http)
 {
     public Task<List<ContractRow>> MineAsync() => Send<List<ContractRow>>(HttpMethod.Get, "api/v1/contracts/mine");
@@ -62,7 +70,7 @@ public class ContractApiService(HttpClient http)
     public Task<List<ContractCaseVm>> CasesAsync(Guid? contractId) => Send<List<ContractCaseVm>>(HttpMethod.Get,
         contractId is null ? "api/v1/disputes" : $"api/v1/disputes?contractId={contractId}");
     public Task<ContractCaseVm> CaseAsync(Guid id) => Send<ContractCaseVm>(HttpMethod.Get, $"api/v1/disputes/{id}");
-    public Task<ContractCaseVm> OpenCaseAsync(object body) => Send<ContractCaseVm>(HttpMethod.Post, "api/v1/disputes", body);
+    public Task<ContractCaseVm> OpenCaseAsync(OpenCasePayload body) => Send<ContractCaseVm>(HttpMethod.Post, "api/v1/disputes", body);
     public Task<ContractCaseVm> UpdateCaseAsync(Guid id, string action, object body) =>
         Send<ContractCaseVm>(action == "proposal" ? HttpMethod.Put : HttpMethod.Post, $"api/v1/disputes/{id}/{action}", body);
 
@@ -74,6 +82,13 @@ public class ContractApiService(HttpClient http)
         using var response = await http.SendAsync(request);
         if (!response.IsSuccessStatusCode)
         {
+            if (body is OpenCasePayload && response.StatusCode == HttpStatusCode.BadRequest &&
+                response.Content.Headers.ContentType?.MediaType == "application/problem+json")
+            {
+                var problem = await response.Content.ReadFromJsonAsync<OpenCaseProblem>();
+                if (problem?.Errors is { Count: > 0 } errors)
+                    throw new OpenCaseInputException(problem.Title ?? "Thông tin hồ sơ chưa hợp lệ.", errors);
+            }
             var message = response.StatusCode == HttpStatusCode.Unauthorized
                 ? "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại."
                 : await AuthService.ReadError(response);
@@ -81,6 +96,8 @@ public class ContractApiService(HttpClient http)
         }
         return await response.Content.ReadFromJsonAsync<T>() ?? throw new JsonException("Phản hồi trống.");
     }
+
+    private sealed record OpenCaseProblem(string? Title, Dictionary<string, string[]>? Errors);
 
     public static string Error(Exception ex) => ex switch
     {

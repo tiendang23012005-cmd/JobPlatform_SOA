@@ -4,6 +4,7 @@
 @inject AuthenticationStateProvider Auth
 @inject NavigationManager Nav
 @using Shared.Contracts.Payments
+@using Shared.Contracts.Contracts
 
 <PageTitle>Hủy hợp đồng và tranh chấp · JobPlatform</PageTitle>
 <h2 class="fw-bold">Hủy hợp đồng và tranh chấp</h2>
@@ -12,35 +13,59 @@
 {
     <section class="card mb-3"><div class="card-body">
         <h5>@contract.Title</h5>
-        <label for="case-kind">Loại yêu cầu</label>
-        <select id="case-kind" class="form-select mb-2" @bind="kind">
-            <option value="Dispute">Mở tranh chấp</option>
-            <option value="Mutual">Đề nghị hủy theo thỏa thuận</option>
-            <option value="Unilateral">Hủy trước khi có khoản giữ tiền</option>
-        </select>
-        @if (kind == "Dispute")
-        {
-            <label for="case-category">Nhóm vấn đề</label>
-            <select id="case-category" class="form-select mb-2" @bind="category">
-                <option>Phạm vi công việc</option><option>Tiến độ</option><option>Bàn giao</option><option>Nghiệm thu</option><option>Thanh toán</option>
-            </select>
-            <label for="case-milestone">Milestone liên quan</label>
-            <select id="case-milestone" class="form-select mb-2" @bind="milestoneId">
-                <option value="">Toàn bộ hợp đồng</option>
-                @foreach (var milestone in contract.Milestones)
-                { <option value="@milestone.Id">@milestone.Title</option> }
-            </select>
-            <label for="case-description">Mô tả</label>
-            <textarea id="case-description" class="form-control mb-2" maxlength="4000" @bind="description"></textarea>
-            <label for="case-evidence">Đường dẫn bằng chứng</label>
-            <input id="case-evidence" type="url" class="form-control mb-2" @bind="evidence" />
-        }
-        <label for="case-reason">Lý do</label>
-        <textarea id="case-reason" class="form-control mb-2" maxlength="1000" @bind="reason"></textarea>
-        @if (kind == "Mutual")
-        { <SettlementInputs Funds="funds" Milestones="contract.Milestones" @ref="allocation" /> }
-        <button class="btn btn-primary mt-2" disabled="@(busy || string.IsNullOrWhiteSpace(reason) || kind == "Mutual" && funds is null)" @onclick="Open">Gửi yêu cầu</button>
+        <form @onsubmit="Open" @onsubmit:preventDefault="true" novalidate>
+            <fieldset disabled="@busy">
+                <label for="case-kind">Loại yêu cầu</label>
+                <select id="case-kind" class="form-select mb-2 @InvalidClass("kind")"
+                        aria-invalid="@Invalid("kind")" aria-describedby="@ErrorId("kind")" @bind="kind">
+                    <option value="Dispute">Mở tranh chấp</option>
+                    <option value="Mutual">Đề nghị hủy theo thỏa thuận</option>
+                    <option value="Unilateral">Hủy trước khi có khoản giữ tiền</option>
+                </select>
+                @FieldError("kind")
+                @if (kind == "Dispute")
+                {
+                    <label for="case-category">Nhóm vấn đề</label>
+                    <select id="case-category" class="form-select mb-2 @InvalidClass("category")"
+                            aria-invalid="@Invalid("category")" aria-describedby="@ErrorId("category")" @bind="category">
+                        <option>Phạm vi công việc</option><option>Tiến độ</option><option>Bàn giao</option><option>Nghiệm thu</option><option>Thanh toán</option>
+                    </select>
+                    @FieldError("category")
+                    <label for="case-milestone">Milestone liên quan</label>
+                    <select id="case-milestone" class="form-select mb-2 @InvalidClass("milestoneId")"
+                            aria-invalid="@Invalid("milestoneId")" aria-describedby="@ErrorId("milestoneId")" @bind="milestoneId">
+                        <option value="">Toàn bộ hợp đồng</option>
+                        @foreach (var milestone in contract.Milestones)
+                        { <option value="@milestone.Id">@milestone.Title</option> }
+                    </select>
+                    @FieldError("milestoneId")
+                    <label for="case-description">Mô tả</label>
+                    <textarea id="case-description" class="form-control mb-2 @InvalidClass("description")" maxlength="@OpenCaseRules.MaxDescriptionLength"
+                              aria-invalid="@Invalid("description")" aria-describedby="@ErrorId("description")" @bind="description"></textarea>
+                    @FieldError("description")
+                    <label for="case-evidence">Đường dẫn bằng chứng (không bắt buộc)</label>
+                    <input id="case-evidence" type="url" class="form-control mb-2 @InvalidClass("evidenceUrl")" maxlength="@OpenCaseRules.MaxEvidenceUrlLength"
+                           aria-invalid="@Invalid("evidenceUrl")" aria-describedby="@ErrorId("evidenceUrl")" @bind="evidence" />
+                    @FieldError("evidenceUrl")
+                }
+                <label for="case-reason">Lý do</label>
+                <textarea id="case-reason" class="form-control mb-2 @InvalidClass("reason")" maxlength="@OpenCaseRules.MaxReasonLength"
+                          aria-invalid="@Invalid("reason")" aria-describedby="@ErrorId("reason")" @bind="reason"></textarea>
+                @FieldError("reason")
+                @if (kind == "Mutual")
+                { <SettlementInputs Funds="funds" Milestones="contract.Milestones" @ref="allocation" /> }
+                <button type="submit" class="btn btn-primary mt-2" disabled="@(busy || kind == "Mutual" && funds is null)">
+                    @(busy ? "Đang gửi…" : "Gửi yêu cầu")
+                </button>
+            </fieldset>
+        </form>
     </div></section>
+}
+else if (contract is not null)
+{
+    <p class="text-muted" role="status">@(contract.InDispute
+        ? "Hợp đồng đã có hồ sơ đang xử lý. Vui lòng mở hồ sơ hiện có."
+        : "Chỉ mở hồ sơ khi hợp đồng đang hiệu lực.")</p>
 }
 
 @if (rows is null) { <p>Đang tải hồ sơ…</p> }
@@ -69,9 +94,28 @@ else
     Guid? milestoneId;
     string? error;
     bool busy;
+    readonly Dictionary<string, string> fieldErrors = new(StringComparer.OrdinalIgnoreCase);
+
+    string? Invalid(string field) => fieldErrors.ContainsKey(field) ? "true" : null;
+    string? InvalidClass(string field) => fieldErrors.ContainsKey(field) ? "is-invalid" : null;
+    string? ErrorId(string field) => fieldErrors.ContainsKey(field) ? $"case-error-{field}" : null;
+    RenderFragment FieldError(string field) => @<text>
+        @if (fieldErrors.TryGetValue(field, out var message))
+        {
+            <div id="@ErrorId(field)" class="invalid-feedback d-block mb-2" role="alert">@message</div>
+        }
+    </text>;
 
     protected override async Task OnParametersSetAsync()
     {
+        if (contract?.Id != ContractId)
+        {
+            contract = null;
+            funds = null;
+            milestoneId = null;
+            fieldErrors.Clear();
+            error = null;
+        }
         try
         {
             rows = await Api.CasesAsync(ContractId);
@@ -87,19 +131,53 @@ else
 
     async Task Open()
     {
-        busy = true; error = null;
+        if (busy || contract is null || ContractId != contract.Id) return;
+        error = null;
+        fieldErrors.Clear();
+        var dispute = kind == "Dispute";
+        if (kind is not ("Dispute" or "Mutual" or "Unilateral"))
+            AddFieldError("kind", "Vui lòng chọn loại yêu cầu hợp lệ.");
+        AddFieldError("reason", OpenCaseRules.ReasonError(reason));
+        if (dispute)
+        {
+            AddFieldError("category", OpenCaseRules.CategoryError(category));
+            AddFieldError("description", OpenCaseRules.DescriptionError(description));
+            AddFieldError("evidenceUrl", OpenCaseRules.EvidenceUrlError(evidence));
+            if (milestoneId is Guid id && !contract.Milestones.Any(m => m.Id == id))
+                AddFieldError("milestoneId", "Milestone đã chọn không thuộc hợp đồng này.");
+        }
+        if (fieldErrors.Count > 0) return;
+
+        busy = true;
         try
         {
-            var row = await Api.OpenCaseAsync(new
-            {
-                ContractId, Kind = kind == "Dispute" ? "Dispute" : "Cancellation", MilestoneId = milestoneId,
-                Category = kind == "Dispute" ? category : "Hủy hợp đồng", Reason = reason.Trim(),
-                Description = description, EvidenceUrl = string.IsNullOrWhiteSpace(evidence) ? null : evidence,
-                Unilateral = kind == "Unilateral", Plan = kind == "Mutual" ? allocation?.Read() : null
-            });
+            var payload = new OpenCasePayload(contract.Id, dispute ? "Dispute" : "Cancellation", dispute ? milestoneId : null,
+                dispute ? category : "Hủy hợp đồng", reason.Trim(), dispute ? description : null,
+                dispute && !string.IsNullOrWhiteSpace(evidence) ? evidence.Trim() : null,
+                kind == "Unilateral", kind == "Mutual" ? allocation?.Read() : null);
+            var row = await Api.OpenCaseAsync(payload);
             Nav.NavigateTo($"tranh-chap/{row.Id}");
+        }
+        catch (OpenCaseInputException ex)
+        {
+            var formErrors = new List<string>();
+            foreach (var (field, messages) in ex.Errors)
+            {
+                if (field is "kind" or "reason" ||
+                    dispute && (field is "category" or "milestoneId" or "description" or "evidenceUrl"))
+                    AddFieldError(field, string.Join(" ", messages));
+                else
+                    formErrors.AddRange(messages);
+            }
+            if (formErrors.Count > 0) error = string.Join(" ", formErrors.Distinct());
+            if (error is null && fieldErrors.Count == 0) error = ex.Message;
         }
         catch (Exception ex) { error = ContractApiService.Error(ex); }
         finally { busy = false; }
+    }
+
+    void AddFieldError(string field, string? message)
+    {
+        if (!string.IsNullOrWhiteSpace(message)) fieldErrors[field] = message;
     }
 }

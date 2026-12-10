@@ -275,6 +275,8 @@ ContractEntity ForAutoApproval() => new()
           SubmittedAt = DateTime.UtcNow.AddDays(-8) }]
 };
 
+await OpenDisputeChecks.RunAsync();
+
 async Task CheckWallet(Guid userId, decimal balance, decimal locked)
 {
     var wallet = await payment.Wallets.AsNoTracking().SingleAsync(x => x.UserId == userId);
