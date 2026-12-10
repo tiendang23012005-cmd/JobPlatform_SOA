@@ -39,7 +39,8 @@ public sealed class MockPaymentRequest
     public bool? Success { get; set; }
 }
 
-public record WalletItem(Guid Id, Guid UserId, decimal Balance, decimal LockedBalance, bool CanTopUp);
+public record WalletItem(Guid Id, Guid UserId, decimal Balance, decimal LockedBalance, bool CanTopUp,
+    decimal? EscrowLocked = null, decimal? DepositLocked = null, string? TopUpUnavailableReason = null);
 
 public record WalletTopUpItem(Guid Id, decimal Amount, string Status, DateTimeOffset CreatedAt, DateTimeOffset? CompletedAt);
 

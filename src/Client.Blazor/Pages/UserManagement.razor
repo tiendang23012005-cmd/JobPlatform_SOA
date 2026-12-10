@@ -1,37 +1,61 @@
 @page "/admin/users"
 @attribute [Authorize(Roles = "Admin")]
+@implements IDisposable
+@using System.Net
+@using System.Net.Http.Headers
+@using System.Text.Json
 @inject HttpClient Http
 
 <PageTitle>Quản lý người dùng · JobPlatform</PageTitle>
 <div class="jp-page-head d-flex flex-wrap justify-content-between align-items-end gap-3">
     <div><h1>Quản lý người dùng</h1><p>Tìm kiếm, lọc và quản lý trạng thái tài khoản trong hệ thống.</p></div>
-    <span class="jp-chip"><i class="bi bi-people me-1"></i>@totalItems tài khoản</span>
+    @if (result is not null)
+    {
+        <span class="jp-chip"><i class="bi bi-people me-1"></i>@result.TotalItems tài khoản</span>
+    }
 </div>
 @if (!string.IsNullOrWhiteSpace(message)) { <div class="alert alert-success">@message</div> }
-@if (!string.IsNullOrWhiteSpace(error)) { <div class="alert alert-danger">@error</div> }
+@if (actionError is not null)
+{
+    <div class="alert alert-danger" role="alert">
+        @actionError
+        @if (retryAt is { } actionRetry) { <p class="mb-0">Có thể thử lại lúc @actionRetry.ToLocalTime().ToString("HH:mm:ss").</p> }
+    </div>
+}
 <div class="card">
     <div class="card-body">
         <div class="row g-2 align-items-end mb-3">
-            <div class="col-12 col-lg-5"><label class="form-label">Tìm theo họ tên hoặc email</label><input class="form-control" @bind="search" @bind:event="oninput" @onkeydown="HandleSearchKey" placeholder="Nhập từ khóa..." /></div>
-            <div class="col-6 col-lg-2"><label class="form-label">Vai trò</label><select class="form-select" @bind="role"><option value="">Tất cả</option><option value="Freelancer">Freelancer</option><option value="Employer">Nhà tuyển dụng</option><option value="Admin">Admin</option></select></div>
-            <div class="col-6 col-lg-2"><label class="form-label">Trạng thái</label><select class="form-select" @bind="status"><option value="">Tất cả</option><option value="Active">Hoạt động</option><option value="Locked">Đã khóa</option><option value="PendingVerification">Chờ xác minh</option></select></div>
-            <div class="col-12 col-lg-3 d-flex gap-2"><button class="btn btn-primary flex-fill" @onclick="SearchUsers"><i class="bi bi-search me-1"></i>Tìm kiếm</button><button class="btn btn-outline-secondary" @onclick="ResetFilters">Xóa lọc</button></div>
+            <div class="col-12 col-lg-5"><label class="form-label" for="users-search">Tìm theo họ tên hoặc email</label><input id="users-search" class="form-control" disabled="@(!CanQuery)" @bind="search" @bind:event="oninput" @onkeydown="HandleSearchKey" placeholder="Nhập từ khóa..." /></div>
+            <div class="col-6 col-lg-2"><label class="form-label" for="users-role">Vai trò</label><select id="users-role" class="form-select" disabled="@(!CanQuery)" @bind="role"><option value="">Tất cả</option><option value="Freelancer">Freelancer</option><option value="Employer">Nhà tuyển dụng</option><option value="Admin">Admin</option></select></div>
+            <div class="col-6 col-lg-2"><label class="form-label" for="users-status">Trạng thái</label><select id="users-status" class="form-select" disabled="@(!CanQuery)" @bind="status"><option value="">Tất cả</option><option value="Active">Hoạt động</option><option value="Locked">Đã khóa</option><option value="PendingVerification">Chờ xác minh</option></select></div>
+            <div class="col-12 col-lg-3 d-flex gap-2"><button class="btn btn-primary flex-fill" disabled="@(!CanQuery)" @onclick="SearchUsers"><i class="bi bi-search me-1"></i>Tìm kiếm</button><button class="btn btn-outline-secondary" disabled="@(!CanQuery)" @onclick="ResetFilters">Xóa lọc</button></div>
         </div>
         @if (loading)
         {
             <p class="text-muted py-4 text-center">Đang tải danh sách...</p>
         }
-        else if (users.Count == 0)
+        else if (loadError is not null)
+        {
+            <div class="alert alert-danger m-0" role="alert">
+                <p class="mb-2">@loadError</p>
+                @if (retryAt is { } listRetry)
+                {
+                    <p class="mb-2">Có thể thử lại lúc @listRetry.ToLocalTime().ToString("HH:mm:ss").</p>
+                }
+                <button class="btn btn-outline-danger btn-sm" disabled="@(!CanQuery)" @onclick="Retry">Thử lại</button>
+            </div>
+        }
+        else if (result is { Items.Count: 0 })
         {
             <div class="text-center text-muted py-5"><i class="bi bi-person-x fs-2"></i><p class="mb-0 mt-2">Không tìm thấy người dùng phù hợp.</p></div>
         }
-        else
+        else if (result is not null)
         {
             <div class="table-responsive">
                 <table class="table table-hover align-middle">
                     <thead><tr><th>Người dùng</th><th>Vai trò</th><th>Trạng thái</th><th>Ngày tạo</th><th class="text-end">Thao tác</th></tr></thead>
                     <tbody>
-                        @foreach (var user in users)
+                        @foreach (var user in result.Items)
                         {
                             <tr>
                                 <td><div class="fw-semibold">@(string.IsNullOrWhiteSpace(user.FullName) ? "Chưa cập nhật tên" : user.FullName)</div><div class="small text-muted">@user.Email</div><div class="small text-muted">@user.Phone</div></td>
@@ -43,11 +67,11 @@
                                     {
                                         @if (user.Status == "Locked")
                                         {
-                                            <button class="btn btn-sm btn-outline-success" disabled="@busyIds.Contains(user.Id)" @onclick="() => ChangeStatus(user, false)"><i class="bi bi-unlock me-1"></i>Mở khóa</button>
+                                            <button class="btn btn-sm btn-outline-success" disabled="@(!CanQuery)" @onclick="() => ChangeStatus(user, false)"><i class="bi bi-unlock me-1"></i>Mở khóa</button>
                                         }
                                         else if (user.Status == "Active")
                                         {
-                                            <button class="btn btn-sm btn-outline-danger" disabled="@busyIds.Contains(user.Id)" @onclick="() => ChangeStatus(user, true)"><i class="bi bi-lock me-1"></i>Khóa</button>
+                                            <button class="btn btn-sm btn-outline-danger" disabled="@(!CanQuery)" @onclick="() => ChangeStatus(user, true)"><i class="bi bi-lock me-1"></i>Khóa</button>
                                         }
                                     }
                                     else if (user.Role == "Admin") { <span class="small text-muted">Tài khoản quản trị</span> }
@@ -59,58 +83,149 @@
                 </table>
             </div>
             <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
-                <span class="small text-muted">Trang @(page) / @Math.Max(totalPages, 1) · @totalItems kết quả</span>
-                <div class="btn-group"><button class="btn btn-outline-secondary btn-sm" disabled="@(page <= 1)" @onclick="PreviousPage">Trước</button><button class="btn btn-outline-secondary btn-sm" disabled="@(page >= totalPages)" @onclick="NextPage">Tiếp</button></div>
+                <span class="small text-muted">Trang @result.Page / @result.TotalPages · @result.TotalItems kết quả</span>
+                <div class="btn-group"><button class="btn btn-outline-secondary btn-sm" disabled="@(!CanQuery || result.Page <= 1)" @onclick="PreviousPage">Trước</button><button class="btn btn-outline-secondary btn-sm" disabled="@(!CanQuery || result.Page >= result.TotalPages)" @onclick="NextPage">Tiếp</button></div>
             </div>
         }
     </div>
 </div>
 
 @code {
-    private List<UserRow> users = [];
-    private readonly HashSet<Guid> busyIds = [];
+    private const int PageSize = 10;
+    private const string RateLimitError = "Đã đạt giới hạn yêu cầu. Vui lòng thử lại sau.";
+    private readonly CancellationTokenSource lifetime = new();
+    private PagedUsers? result;
+    private UserQuery current = new(1);
     private string search = "", role = "", status = "";
-    private string? message, error;
-    private bool loading;
-    private int page = 1, pageSize = 10, totalItems, totalPages;
+    private string? message, loadError, actionError;
+    private bool loading, changingStatus;
+    private DateTimeOffset? retryAt;
+    private bool CanQuery => !loading && !changingStatus && retryAt is null && !lifetime.IsCancellationRequested;
 
-    protected override Task OnInitializedAsync() => LoadUsers();
+    protected override Task OnInitializedAsync() => LoadUsers(current);
 
-    private async Task LoadUsers()
+    private async Task LoadUsers(UserQuery query)
     {
-        loading = true; error = null;
+        if (loading || retryAt is not null || lifetime.IsCancellationRequested) return;
+        var ct = lifetime.Token;
+        current = query;
+        loading = true;
+        loadError = null;
+        result = null;
         try
         {
-            var url = $"api/v1/users?page={page}&pageSize={pageSize}&search={Uri.EscapeDataString(search)}&role={Uri.EscapeDataString(role)}&status={Uri.EscapeDataString(status)}";
-            var result = await Http.GetFromJsonAsync<PagedUsers>(url);
-            users = result?.Items ?? [];
-            totalItems = result?.TotalItems ?? 0;
-            totalPages = result?.TotalPages ?? 0;
+            var url = $"api/v1/users?page={query.Page}&pageSize={PageSize}&search={Uri.EscapeDataString(query.Search)}&role={Uri.EscapeDataString(query.Role)}&status={Uri.EscapeDataString(query.Status)}";
+            using var response = await Http.GetAsync(url, ct);
+            if (!response.IsSuccessStatusCode)
+            {
+                if (response.StatusCode == HttpStatusCode.TooManyRequests)
+                    BeginCooldown(response.Headers.RetryAfter, ct);
+                loadError = response.StatusCode switch
+                {
+                    HttpStatusCode.TooManyRequests => RateLimitError,
+                    HttpStatusCode.Unauthorized => "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.",
+                    HttpStatusCode.Forbidden => "Bạn không có quyền xem danh sách người dùng.",
+                    _ => "Không tải được danh sách người dùng. Vui lòng thử lại."
+                };
+                return;
+            }
+            result = await response.Content.ReadFromJsonAsync<PagedUsers>(cancellationToken: ct) ?? throw new JsonException();
         }
-        catch (Exception ex) { error = "Không tải được danh sách người dùng: " + ex.Message; }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException)
+        {
+            loadError = "Không tải được danh sách người dùng. Vui lòng thử lại.";
+        }
         finally { loading = false; }
     }
 
-    private async Task SearchUsers() { page = 1; message = null; await LoadUsers(); }
-    private async Task ResetFilters() { search = role = status = ""; page = 1; message = null; await LoadUsers(); }
-    private async Task PreviousPage() { if (page > 1) { page--; await LoadUsers(); } }
-    private async Task NextPage() { if (page < totalPages) { page++; await LoadUsers(); } }
-    private async Task HandleSearchKey(KeyboardEventArgs e) { if (e.Key == "Enter") await SearchUsers(); }
+    private Task SearchUsers()
+    {
+        if (!CanQuery) return Task.CompletedTask;
+        message = actionError = null;
+        return LoadUsers(new UserQuery(1, search.Trim(), role, status));
+    }
+
+    private Task ResetFilters()
+    {
+        if (!CanQuery) return Task.CompletedTask;
+        search = role = status = "";
+        return SearchUsers();
+    }
+
+    private Task Retry() => CanQuery ? LoadUsers(current) : Task.CompletedTask;
+    private Task PreviousPage() => CanQuery && result is { Page: > 1 }
+        ? LoadUsers(current with { Page = result.Page - 1 }) : Task.CompletedTask;
+    private Task NextPage() => CanQuery && result is not null && result.Page < result.TotalPages
+        ? LoadUsers(current with { Page = result.Page + 1 }) : Task.CompletedTask;
+    private Task HandleSearchKey(KeyboardEventArgs e) => e.Key == "Enter" && !e.Repeat
+        ? SearchUsers() : Task.CompletedTask;
 
     private async Task ChangeStatus(UserRow user, bool lockUser)
     {
-        message = error = null; busyIds.Add(user.Id);
+        if (!CanQuery) return;
+        var ct = lifetime.Token;
+        message = actionError = null;
+        changingStatus = true;
         try
         {
             var action = lockUser ? "lock" : "unlock";
-            var response = await Http.PutAsync($"api/v1/users/{user.Id}/{action}", null);
-            if (!response.IsSuccessStatusCode) { error = await AuthService.ReadError(response); return; }
+            using var response = await Http.PutAsync($"api/v1/users/{user.Id}/{action}", null, ct);
+            if (!response.IsSuccessStatusCode)
+            {
+                if (response.StatusCode == HttpStatusCode.TooManyRequests)
+                {
+                    BeginCooldown(response.Headers.RetryAfter, ct);
+                    actionError = RateLimitError;
+                }
+                else actionError = await AuthService.ReadError(response);
+                return;
+            }
+
             message = lockUser ? $"Đã khóa tài khoản {user.Email}." : $"Đã mở khóa tài khoản {user.Email}.";
-            await LoadUsers();
+            await LoadUsers(current);
         }
-        catch (HttpRequestException) { error = "Không kết nối được máy chủ."; }
-        finally { busyIds.Remove(user.Id); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
+        {
+            actionError = "Không kết nối được máy chủ.";
+        }
+        finally { changingStatus = false; }
     }
+
+    private void BeginCooldown(RetryConditionHeaderValue? retry, CancellationToken ct)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var until = retry?.Date ?? now + (retry?.Delta ?? TimeSpan.FromMinutes(1));
+        if (until <= now) until = now.AddSeconds(1);
+        retryAt = until;
+        _ = EndCooldownAsync(until, ct);
+    }
+
+    private async Task EndCooldownAsync(DateTimeOffset until, CancellationToken ct)
+    {
+        try
+        {
+            var delay = until - DateTimeOffset.UtcNow;
+            if (delay > TimeSpan.Zero) await Task.Delay(delay, ct);
+            if (ct.IsCancellationRequested) return;
+            await InvokeAsync(() =>
+            {
+                if (retryAt != until) return;
+                retryAt = null;
+                StateHasChanged();
+            });
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+    }
+
+    public void Dispose()
+    {
+        lifetime.Cancel();
+        lifetime.Dispose();
+    }
+
+    private sealed record UserQuery(int Page, string Search = "", string Role = "", string Status = "");
 
     private static string StatusLabel(string value) => value switch
     {

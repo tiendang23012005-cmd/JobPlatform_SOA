@@ -6,6 +6,8 @@ namespace Payment.Api.Services;
 public sealed class PaymentSimulator(IWebHostEnvironment environment, IConfiguration configuration)
 {
     public const string LocalQaEnvironment = "LocalWalletQa";
+    public const string DisabledMessage = "Nạp tiền mô phỏng đang tắt trên môi trường này.";
+    public const string RestrictedMessage = "Tài khoản này chưa được cấp quyền nạp tiền mô phỏng.";
 
     private readonly bool _localQa = environment.IsEnvironment(LocalQaEnvironment);
     private readonly HashSet<Guid> _allowedUserIds = environment.IsEnvironment(LocalQaEnvironment)
@@ -20,6 +22,9 @@ public sealed class PaymentSimulator(IWebHostEnvironment environment, IConfigura
     public string SigningKey { get; } = configuration["PaymentSimulator:SigningKey"] ?? "";
 
     public bool Allows(Guid userId) => Enabled && (!_localQa || _allowedUserIds.Contains(userId));
+
+    public string? UnavailableReason(Guid userId) => !Enabled ? DisabledMessage
+        : Allows(userId) ? null : RestrictedMessage;
 
     public bool AcceptsCallbackFrom(IPAddress? address) => Enabled && (!_localQa || address is not null &&
         IPAddress.IsLoopback(address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address));
