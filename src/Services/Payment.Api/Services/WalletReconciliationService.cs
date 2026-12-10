@@ -34,8 +34,11 @@ public class WalletReconciliationService(IServiceScopeFactory scopes, IConfigura
             var item = await db.Wallets.Where(w => w.UserId == userId).Select(w => new
             {
                 w.Id, w.Balance, w.LockedBalance,
-                LedgerTotal = db.Transactions.Where(x => x.WalletId == w.Id && x.Type == WalletTransaction.TopUp &&
-                    x.Status == TopUpStatus.Success).Sum(x => x.Amount),
+                LedgerTotal = db.Transactions.Where(x => x.WalletId == w.Id && x.Status == TopUpStatus.Success)
+                    .Sum(x => x.Type == WalletTransaction.TopUp ? x.Amount : x.AvailableDelta),
+                LedgerLocked = db.Transactions.Where(x => x.WalletId == w.Id && x.Status == TopUpStatus.Success)
+                    .Sum(x => x.LockedDelta),
+                FundsLocked = db.ContractFunds.Where(x => x.WalletId == w.Id).Sum(x => x.Remaining),
                 Duplicate = db.Transactions.Where(x => x.WalletId == w.Id)
                     .GroupBy(x => x.IdempotencyKey).Any(g => g.Count() > 1),
                 PaymentMismatch = db.TopUpPayments.Any(p => p.WalletId == w.Id &&
@@ -48,7 +51,8 @@ public class WalletReconciliationService(IServiceScopeFactory scopes, IConfigura
             }).SingleOrDefaultAsync(ct);
             await transaction.CommitAsync(ct);
 
-            if (item is not null && (item.Balance != item.LedgerTotal || item.LockedBalance != 0 ||
+            if (item is not null && (item.Balance != item.LedgerTotal || item.LockedBalance != item.LedgerLocked ||
+                item.LockedBalance != item.FundsLocked ||
                 item.Duplicate || item.PaymentMismatch || item.UnmatchedEntry))
             {
                 mismatches++;

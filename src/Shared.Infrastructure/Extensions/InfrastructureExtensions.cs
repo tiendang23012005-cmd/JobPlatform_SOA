@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
 using Shared.Contracts.Constants;
@@ -50,6 +51,7 @@ public static class InfrastructureExtensions
     {
         services.Configure<RabbitMqOptions>(config.GetSection("RabbitMq"));
         services.AddSingleton<RabbitMqConnection>();
+        services.AddHealthChecks().AddCheck<RabbitMqHealthCheck>("rabbitmq", timeout: TimeSpan.FromSeconds(7));
         return services;
     }
 
@@ -75,4 +77,18 @@ public static class InfrastructureExtensions
         });
         return services;
     }
+}
+
+internal sealed class RabbitMqHealthCheck(RabbitMqConnection rabbit) : IHealthCheck
+{
+    public Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken ct = default) =>
+        Task.Run(() =>
+        {
+            try
+            {
+                using var channel = rabbit.CreateChannel();
+                return channel.IsOpen ? HealthCheckResult.Healthy() : HealthCheckResult.Unhealthy();
+            }
+            catch (Exception) { return HealthCheckResult.Unhealthy("Không kết nối được RabbitMQ."); }
+        }, ct);
 }

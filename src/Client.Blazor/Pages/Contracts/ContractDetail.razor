@@ -1,8 +1,9 @@
 ﻿@page "/hop-dong/{Id:guid}"
-@attribute [Authorize]
+@attribute [Authorize(Roles = "Employer,Freelancer")]
 @inject ContractApiService Api
 @inject AuthenticationStateProvider Auth
-@inject IConfiguration Configuration
+@inject IJSRuntime JS
+@using Shared.Contracts.Payments
 
 <PageTitle>Chi tiết hợp đồng · JobPlatform</PageTitle>
 @if (error is not null) { <div class="alert alert-danger">@error</div> }
@@ -43,15 +44,18 @@ else
         </div></div>
     }
 
-    @if (c.Status == "Active" && !c.DepositHeld)
+    @if (c.Status == "Active")
     {
-        <div class="alert alert-warning">Freelancer chưa đặt cọc nên chưa thể bắt đầu (ký quỹ/đặt cọc làm ở lượt 5).
-            @if (isEmployer && Configuration.GetValue<bool>("ContractMockEnabled"))
-            {
-                @* TODO(LUOT-5): XÓA nút DEV *@
-                <button class="btn btn-sm btn-dark ms-2" disabled="@busy" @onclick="DevFund">[DEV] Giả lập Funded</button>
-            }
-        </div>
+        <div class="card mb-3"><div class="card-body">
+            <h5 class="fw-bold">Ký quỹ và đặt cọc</h5>
+            <p>Tiền cọc Freelancer: @(c.PaymentDepositConfirmed ? "Đã xác nhận" : "Đang chờ")</p>
+            @if (c.InDispute || funds?.OnHold == true)
+            { <p class="text-danger">Hồ sơ đang xử lý. Các thao tác tài chính và tiến độ tạm dừng.</p> }
+            else if (isFreelancer && !c.PaymentDepositConfirmed && funds?.Funds.Any(f => f.Kind == FundKind.Deposit) != true)
+            { <button class="btn btn-primary" disabled="@busy" @onclick="() => Fund(null, c.DepositAmount)">Đặt cọc @c.DepositAmount.ToString("N0") ₫</button> }
+            <a class="btn btn-outline-secondary ms-2" href="tranh-chap?contractId=@c.Id">Hủy hợp đồng và tranh chấp</a>
+            <button class="btn btn-outline-secondary ms-2" disabled="@busy" @onclick="Reload">Làm mới trạng thái</button>
+        </div></div>
     }
 
     <h5 class="fw-bold">Milestone</h5>
@@ -64,6 +68,11 @@ else
             </div>
             <div class="progress my-2" style="height:8px"><div class="progress-bar" style="width:@m.ProgressPercent%"></div></div>
             <small class="text-muted">Tiến độ @m.ProgressPercent% · chỉnh sửa @m.RevisionCount/@c.RevisionLimit</small>
+            @if (isEmployer && c.Status == "Active" && !c.InDispute && funds?.OnHold != true && !m.PaymentEscrowConfirmed &&
+                (m.Status is "Pending" or "Funded") && funds?.Funds.Any(f => f.Kind == FundKind.Escrow && f.TargetId == m.Id) != true)
+            {
+                <div class="mt-2"><button class="btn btn-primary" disabled="@busy" @onclick="() => Fund(m.Id, m.Amount)">Ký quỹ @m.Amount.ToString("N0") ₫</button></div>
+            }
 
             @foreach (var s in m.Submissions)
             {
@@ -72,7 +81,8 @@ else
                     @if (s.RevisionReason is not null) { <div class="text-danger">Yêu cầu sửa: @s.RevisionReason</div> }</div>
             }
 
-            @if (isFreelancer && c.Status == "Active" && c.DepositHeld && m.Status is "Funded" or "InProgress" or "RevisionRequested")
+            @if (isFreelancer && c.Status == "Active" && !c.InDispute && c.PaymentDepositConfirmed && m.PaymentEscrowConfirmed &&
+                (m.Status is "Funded" or "InProgress" or "RevisionRequested"))
             {
                 <div class="row g-2 mt-2">
                     <div class="col-md-2"><input type="number" min="0" max="100" class="form-control" placeholder="%" @bind="Get(m.Id).Percent" /></div>
@@ -83,7 +93,8 @@ else
                     <div class="col-md-3"><button class="btn btn-primary w-100" disabled="@busy" @onclick="() => Submit(m)">Nộp sản phẩm</button></div>
                 </div>
             }
-            @if (isEmployer && m.Status == "Submitted")
+            @if (isEmployer && c.Status == "Active" && !c.InDispute && c.PaymentDepositConfirmed &&
+                m.PaymentEscrowConfirmed && m.Status == "Submitted")
             {
                 <div class="row g-2 mt-2">
                     <div class="col-md-3"><button class="btn btn-success w-100" disabled="@busy" @onclick="() => Approve(m)">Nghiệm thu</button></div>
@@ -101,6 +112,7 @@ else
     readonly Dictionary<Guid, Box> boxes = new();
     Box Get(Guid id) => boxes.TryGetValue(id, out var b) ? b : boxes[id] = new();
     ContractVm? c; string? error, ok; bool busy, isEmployer, isFreelancer;
+    ContractFundSummary? funds;
     bool MySigned => isEmployer ? c!.EmployerConfirmed : c!.FreelancerConfirmed;
 
     protected override async Task OnInitializedAsync()
@@ -110,7 +122,15 @@ else
         await Reload();
     }
 
-    async Task Reload() { try { c = await Api.GetAsync(Id); } catch (Exception ex) { error = ContractApiService.Error(ex); } }
+    async Task Reload()
+    {
+        try
+        {
+            c = await Api.GetAsync(Id);
+            funds = c.Status is "Active" or "Completed" or "Cancelled" ? await Api.FundsAsync(Id) : null;
+        }
+        catch (Exception ex) { error = ContractApiService.Error(ex); }
+    }
 
     async Task Run(Func<Task> act, string done)
     {
@@ -122,7 +142,12 @@ else
 
     Task Confirm() => Run(() => Api.ConfirmAsync(Id, c!.CurrentVersion), "Đã xác nhận hợp đồng.");
     Task Reject() => Run(() => Api.RejectAsync(Id), "Đã từ chối hợp đồng.");
-    Task DevFund() => Run(() => Api.DevFundAllAsync(Id), "Đã giả lập Funded + đặt cọc.");
+    async Task Fund(Guid? milestoneId, decimal amount)
+    {
+        var label = milestoneId is null ? "đặt cọc" : "ký quỹ";
+        if (await JS.InvokeAsync<bool>("confirm", $"Xác nhận {label} {amount:N0} VNĐ từ ví?"))
+            await Run(() => Api.FundAsync(Id, milestoneId), "Đã ghi nhận khoản tiền. Hãy làm mới để xem xác nhận của Contract.");
+    }
     Task Progress(MilestoneVm m) => Run(() => Api.ProgressAsync(m.Id, Get(m.Id).Percent, Get(m.Id).Note), "Đã lưu tiến độ.");
     Task Submit(MilestoneVm m) => Run(() => Api.SubmitAsync(m.Id, Get(m.Id).Url ?? "", Get(m.Id).Note), "Đã nộp sản phẩm.");
     Task Approve(MilestoneVm m) => Run(() => Api.ApproveAsync(m.Id), "Đã nghiệm thu.");

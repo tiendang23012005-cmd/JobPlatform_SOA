@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
+using System.Net;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
@@ -71,7 +72,34 @@ internal static class WalletUnitTests
         Check(rejected, "Từ chối khởi động cổng với khóa toàn khoảng trắng");
         environment.EnvironmentName = Environments.Production;
         Check(!new PaymentSimulator(environment, config).Enabled, "Production tắt cổng dù cấu hình bật");
+
+        var qa = Guid.NewGuid();
+        var other = Guid.NewGuid();
+        config["PaymentSimulator:SigningKey"] = key;
+        config["PaymentSimulator:CallbackBaseUrl"] = "http://127.0.0.1:8080/";
+        environment.EnvironmentName = PaymentSimulator.LocalQaEnvironment;
+        Check(RejectsConfiguration(new PaymentSimulator(environment, config)), "Local QA yêu cầu allowlist");
+        config["PaymentSimulator:AllowedUserIds:0"] = qa.ToString();
+        simulator = new PaymentSimulator(environment, config);
+        simulator.Validate();
+        Check(simulator.Allows(qa) && !simulator.Allows(other), "Local QA chỉ cho phép UserId trong allowlist");
+        Check(simulator.AcceptsCallbackFrom(IPAddress.Loopback) && simulator.AcceptsCallbackFrom(IPAddress.IPv6Loopback)
+            && simulator.AcceptsCallbackFrom(IPAddress.Loopback.MapToIPv6()), "Local QA nhận callback qua loopback");
+        Check(!simulator.AcceptsCallbackFrom(IPAddress.Parse("172.21.0.5")) && !simulator.AcceptsCallbackFrom(null),
+            "Local QA từ chối callback ngoài loopback");
+        config["PaymentSimulator:CallbackBaseUrl"] = "http://gateway:8080/";
+        Check(RejectsConfiguration(new PaymentSimulator(environment, config)), "Từ chối đích callback ngoài loopback");
+        environment.EnvironmentName = Environments.Production;
+        simulator = new PaymentSimulator(environment, config);
+        Check(!simulator.Allows(qa) && !simulator.AcceptsCallbackFrom(IPAddress.Loopback),
+            "Production từ chối cả UserId QA và callback loopback");
         Console.WriteLine($"Unit: {passed} PASS.");
+    }
+
+    private static bool RejectsConfiguration(PaymentSimulator simulator)
+    {
+        try { simulator.Validate(); return false; }
+        catch (InvalidOperationException) { return true; }
     }
 
     private static bool Valid(object model) =>

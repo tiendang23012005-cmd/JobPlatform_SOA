@@ -5,23 +5,30 @@ using Microsoft.AspNetCore.Mvc;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Exceptions;
 using Shared.Infrastructure.Messaging;
+using Shared.Infrastructure.Extensions;
+using Shared.Contracts.Payments;
 
 namespace Notification.Api.Controllers;
 
 [ApiController]
 [Route("api/v1/admin/dlq")]
-[Authorize(Roles = "Admin")]
+[Authorize(Policy = Policies.AdminOnly)]
 public class DeadLetterController(RabbitMqConnection rabbit) : ControllerBase
 {
-    private static readonly Dictionary<string, string> Queues = new()
+    private static readonly Dictionary<string, string> Queues = BuildQueues();
+
+    private static Dictionary<string, string> BuildQueues()
     {
-        ["user-registered"] = "notification.user-registered",
-        ["job-approved"] = "notification.job-approved",
-        ["application-submitted"] = "notification.application-submitted",
-        ["application-accepted"] = "notification.application-accepted",
-        ["application-rejected"] = "notification.application-rejected",
-        ["wallet-topup-completed"] = "notification.wallet-topup-completed"
-    };
+        var queues = new Dictionary<string, string>();
+        foreach (var name in new[] { "user-registered", "job-approved", "application-submitted",
+            "application-accepted", "application-rejected", "wallet-topup-completed" })
+            queues[name] = "notification." + name;
+        foreach (var topic in Enum.GetNames<FundEventKind>().Concat(
+            ["MilestoneApproved", "FinancialCaseRequested", "ContractActivated", "MilestoneSubmitted"]))
+            foreach (var queue in FinancialRouting.RequiredQueues(topic))
+                queues[queue] = queue;
+        return queues;
+    }
 
     // Xem các queue DLQ và số message đang chờ
     [HttpGet]
@@ -83,7 +90,7 @@ public class DeadLetterController(RabbitMqConnection rabbit) : ControllerBase
             {
                 messageId = message.BasicProperties.MessageId,
                 routingKey = message.RoutingKey,
-                body = Encoding.UTF8.GetString(message.Body.ToArray())
+                body = name == "user-registered" ? null : Encoding.UTF8.GetString(message.Body.ToArray())
             });
 
             deliveryTags.Add(message.DeliveryTag);
@@ -124,25 +131,17 @@ public class DeadLetterController(RabbitMqConnection rabbit) : ControllerBase
             properties.MessageId = message.BasicProperties.MessageId;
             properties.CorrelationId = message.BasicProperties.CorrelationId;
 
+            channel.QueueDeclarePassive(queue);
+            var returned = false;
+            channel.BasicReturn += (_, _) => returned = true;
             channel.ConfirmSelect();
-
-            channel.BasicPublish(
-                exchange: Topology.Exchange,
-                routingKey: Queues[name] == "notification.user-registered"
-                    ? "UserRegistered"
-                    : name switch
-                    {
-                        "job-approved" => "JobApproved",
-                        "application-submitted" => "ApplicationSubmitted",
-                        "application-accepted" => "ApplicationAccepted",
-                        "application-rejected" => "ApplicationRejected",
-                        "wallet-topup-completed" => "WalletTopUpCompleted",
-                        _ => throw new InvalidOperationException("Routing key không hợp lệ.")
-                    },
-                basicProperties: properties,
-                body: message.Body);
-
+            channel.BasicPublish("", queue, mandatory: true, properties, message.Body);
             channel.WaitForConfirmsOrDie(TimeSpan.FromSeconds(5));
+            if (returned)
+            {
+                channel.BasicNack(message.DeliveryTag, false, true);
+                return StatusCode(503, new { message = "Hàng đợi đang không khả dụng." });
+            }
 
             // Chỉ xóa message khỏi DLQ sau khi publish thành công
             channel.BasicAck(message.DeliveryTag, false);
@@ -152,7 +151,7 @@ public class DeadLetterController(RabbitMqConnection rabbit) : ControllerBase
         catch
         {
             // Nếu gửi thất bại, giữ lại message trong DLQ
-            channel.BasicNack(message.DeliveryTag, false, true);
+            if (channel.IsOpen) channel.BasicNack(message.DeliveryTag, false, true);
             throw;
         }
     }

@@ -18,11 +18,14 @@ public sealed class RabbitMqConnection(IOptions<RabbitMqOptions> options) : IDis
             lock (_lock)
             {
                 if (_connection is { IsOpen: true }) return _connection;
+                _publishChannel?.Dispose();
+                _connection?.Dispose();
                 _publishChannel = null;
                 _connection = new ConnectionFactory
                 {
                     HostName = _o.Host, Port = _o.Port, UserName = _o.User, Password = _o.Password,
-                    DispatchConsumersAsync = true
+                    DispatchConsumersAsync = true, AutomaticRecoveryEnabled = false,
+                    RequestedConnectionTimeout = TimeSpan.FromSeconds(5)
                 }.CreateConnection();
                 return _connection;
             }
@@ -42,6 +45,8 @@ public sealed class RabbitMqConnection(IOptions<RabbitMqOptions> options) : IDis
                 _publishChannel.ExchangeDeclare(Topology.Exchange, ExchangeType.Topic, durable: true);
                 _publishChannel.ConfirmSelect();
             }
+            foreach (var queue in FinancialRouting.RequiredQueues(routingKey))
+                FinancialRouting.DeclareQueue(_publishChannel, queue, routingKey);
             var props = _publishChannel.CreateBasicProperties();
             props.Persistent = true;
             props.MessageId = messageId.ToString();

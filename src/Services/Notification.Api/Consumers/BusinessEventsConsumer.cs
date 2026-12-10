@@ -97,13 +97,16 @@ public class WalletTopUpCompletedConsumer(
 // Hàm dùng chung để lưu thông báo và chống xử lý trùng sự kiện
 internal static class NotificationHelper
 {
-    public static async Task SaveAsync(
+    public static Task SaveAsync(
         Guid eventId,
         Guid userId,
         string eventType,
         string content,
         IServiceProvider sp,
-        CancellationToken ct)
+        CancellationToken ct) => SaveForAsync(eventId, [userId], eventType, content, sp, ct);
+
+    public static async Task SaveForAsync(Guid eventId, IEnumerable<Guid> users, string eventType,
+        string content, IServiceProvider sp, CancellationToken ct, bool sendEmail = false)
     {
         var db = sp.GetRequiredService<NotificationDbContext>();
 
@@ -111,13 +114,15 @@ internal static class NotificationHelper
             x => x.EventId == eventId, ct))
             return;
 
-        db.Notifications.Add(new Notification.Api.Data.Notification
+        foreach (var userId in users.Distinct())
+            db.Notifications.Add(new Notification.Api.Data.Notification
         {
             UserId = userId,
             EventType = eventType,
             Content = content,
-            DeliveryStatus = "Sent"
-        });
+                DeliveryStatus = "Sent",
+                EmailStatus = sendEmail ? "Pending" : null
+            });
 
         db.ProcessedEvents.Add(new ProcessedEvent
         {

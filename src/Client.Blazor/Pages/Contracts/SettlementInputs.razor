@@ -1,0 +1,42 @@
+@using Shared.Contracts.Payments
+
+@if (Funds is not null)
+{
+    <fieldset class="border rounded p-2 my-2">
+        <legend class="fs-6">Phân bổ tiền đang giữ</legend>
+        <p class="text-muted mb-2">Payment hoàn phần ký quỹ còn lại cho nhà tuyển dụng và phần cọc còn lại cho Freelancer.</p>
+        @foreach (var fund in Funds.Funds.Where(x => x.Kind == FundKind.Escrow && x.Remaining > 0))
+        {
+            <label class="form-label" for="payout-@fund.TargetId">
+                Giải ngân @Title(fund.TargetId) (tối đa @fund.Remaining.ToString("N0") VNĐ, trước phí)
+            </label>
+            <input id="payout-@fund.TargetId" class="form-control mb-2" type="number" min="0" max="@fund.Remaining" step="1"
+                   disabled="@IsApproved(fund.TargetId)" @bind="Amount(fund.TargetId).Value" />
+        }
+        @if (Funds.Funds.SingleOrDefault(x => x.Kind == FundKind.Deposit && x.Remaining > 0) is { } deposit)
+        {
+            <label for="settlement-deposit" class="form-label">Cọc chuyển cho nhà tuyển dụng (tối đa @deposit.Remaining.ToString("N0") VNĐ)</label>
+            <input id="settlement-deposit" class="form-control" type="number" min="0" max="@deposit.Remaining" step="1" @bind="forfeit" />
+        }
+    </fieldset>
+}
+
+@code {
+    [Parameter] public ContractFundSummary? Funds { get; set; }
+    [Parameter] public IReadOnlyList<MilestoneVm> Milestones { get; set; } = [];
+    sealed class ValueBox { public decimal Value { get; set; } }
+    readonly Dictionary<Guid, ValueBox> payouts = new();
+    decimal forfeit;
+
+    string Title(Guid id) => Milestones.FirstOrDefault(x => x.Id == id)?.Title ?? "milestone";
+    bool IsApproved(Guid id) => Milestones.Any(x => x.Id == id && x.Status == "Approved");
+    ValueBox Amount(Guid id)
+    {
+        if (payouts.TryGetValue(id, out var input)) return input;
+        var milestone = Milestones.FirstOrDefault(x => x.Id == id);
+        return payouts[id] = new ValueBox { Value = milestone?.Status == "Approved" ? milestone.Amount : 0 };
+    }
+
+    public SettlementPlan Read() => new(Funds?.Funds.Where(x => x.Kind == FundKind.Escrow && x.Remaining > 0)
+        .Select(x => new MilestoneAllocation(x.TargetId, Amount(x.TargetId).Value)).ToArray() ?? [], forfeit);
+}

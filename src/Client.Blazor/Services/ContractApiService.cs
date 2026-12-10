@@ -1,6 +1,7 @@
 ﻿using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Shared.Contracts.Payments;
 
 namespace Client.Blazor.Services;
 
@@ -24,6 +25,7 @@ public class MilestoneVm
     public Guid Id { get; set; } public int Order { get; set; } public string Title { get; set; } = ""; public decimal Amount { get; set; }
     public DateTime DueDate { get; set; } public string Status { get; set; } = ""; public int ProgressPercent { get; set; }
     public int RevisionCount { get; set; } public bool AutoApproved { get; set; }
+    public bool PaymentEscrowConfirmed { get; set; }
     public List<SubmissionVm> Submissions { get; set; } = []; public List<UpdateVm> Updates { get; set; } = [];
 }
 public class ContractVm
@@ -35,6 +37,7 @@ public class ContractVm
     public decimal FeeRate { get; set; } public decimal DepositRate { get; set; } public decimal DepositAmount { get; set; } public bool DepositHeld { get; set; }
     public string Status { get; set; } = ""; public int CurrentVersion { get; set; } public DateTime ExpiresAt { get; set; }
     public bool EmployerConfirmed { get; set; } public bool FreelancerConfirmed { get; set; }
+    public bool PaymentDepositConfirmed { get; set; } public bool InDispute { get; set; }
     public List<MilestoneVm> Milestones { get; set; } = [];
 }
 
@@ -51,13 +54,23 @@ public class ContractApiService(HttpClient http)
     public Task<JsonElement> SubmitAsync(Guid m, string url, string? note) => Send<JsonElement>(HttpMethod.Post, $"api/v1/milestones/{m}/submit", new { ArtifactUrl = url, Note = note });
     public Task<JsonElement> ApproveAsync(Guid m) => Send<JsonElement>(HttpMethod.Post, $"api/v1/milestones/{m}/approve");
     public Task<JsonElement> RevisionAsync(Guid m, string reason) => Send<JsonElement>(HttpMethod.Post, $"api/v1/milestones/{m}/request-revision", new { Reason = reason });
-    // TODO(LUOT-5): XÓA – giả lập Funded
-    public Task<JsonElement> DevFundAllAsync(Guid id) => Send<JsonElement>(HttpMethod.Post, $"api/v1/contracts/dev-mock/{id}/fund-all");
+    public Task<ContractFundSummary> FundsAsync(Guid id) => Send<ContractFundSummary>(HttpMethod.Get, $"api/v1/escrow/{id}");
+    public Task<FundItem> FundAsync(Guid contractId, Guid? milestoneId) =>
+        Send<FundItem>(HttpMethod.Post, milestoneId is Guid id
+            ? $"api/v1/escrow/{contractId}/milestones/{id}" : $"api/v1/escrow/{contractId}/deposit",
+            key: $"fund-{contractId:N}-{milestoneId.GetValueOrDefault():N}");
+    public Task<List<ContractCaseVm>> CasesAsync(Guid? contractId) => Send<List<ContractCaseVm>>(HttpMethod.Get,
+        contractId is null ? "api/v1/disputes" : $"api/v1/disputes?contractId={contractId}");
+    public Task<ContractCaseVm> CaseAsync(Guid id) => Send<ContractCaseVm>(HttpMethod.Get, $"api/v1/disputes/{id}");
+    public Task<ContractCaseVm> OpenCaseAsync(object body) => Send<ContractCaseVm>(HttpMethod.Post, "api/v1/disputes", body);
+    public Task<ContractCaseVm> UpdateCaseAsync(Guid id, string action, object body) =>
+        Send<ContractCaseVm>(action == "proposal" ? HttpMethod.Put : HttpMethod.Post, $"api/v1/disputes/{id}/{action}", body);
 
-    private async Task<T> Send<T>(HttpMethod method, string url, object? body = null)
+    private async Task<T> Send<T>(HttpMethod method, string url, object? body = null, string? key = null)
     {
         using var request = new HttpRequestMessage(method, url);
         if (body is not null) request.Content = JsonContent.Create(body);
+        if (key is not null) request.Headers.Add("Idempotency-Key", key);
         using var response = await http.SendAsync(request);
         if (!response.IsSuccessStatusCode)
         {

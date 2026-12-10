@@ -2,6 +2,7 @@ using System.Text.Json;
 using Contract.Api.Data;
 using Contract.Api.Options;
 using Shared.Contracts.Events;
+using Shared.Contracts.Payments;
 using Shared.Infrastructure.Outbox;
 namespace Contract.Api.Services;
 
@@ -22,22 +23,26 @@ public static class ContractDomain
         depositAmount = 0;
         if (string.IsNullOrWhiteSpace(scope) || string.IsNullOrWhiteSpace(deliverables) ||
             string.IsNullOrWhiteSpace(criteria)) return "Thiếu phạm vi, đầu ra hoặc tiêu chí nghiệm thu.";
-        if (total <= 0 || end <= start) return "Giá trị hoặc thời hạn hợp đồng không hợp lệ.";
+        if (total <= 0 || !ContractMoney.IsWhole(total) || end <= start) return "Giá trị nguyên VNĐ hoặc thời hạn hợp đồng không hợp lệ.";
         if (ms.Count == 0) return "Hợp đồng cần ít nhất một milestone.";
-        if (ms.Any(m => m.Amount <= 0 || string.IsNullOrWhiteSpace(m.Title))) return "Milestone không hợp lệ.";
+        if (ms.Any(m => m.Amount <= 0 || !ContractMoney.IsWhole(m.Amount) || string.IsNullOrWhiteSpace(m.Title))) return "Milestone không hợp lệ.";
         if (ms.Sum(m => m.Amount) != total) return "Tổng tiền milestone phải bằng giá trị hợp đồng.";
-        if (depositRate <= 0 || depositRate >= o.MaxDepositRate) return $"Tỷ lệ cọc phải lớn hơn 0% và nhỏ hơn {o.MaxDepositRate:P0}.";
-        depositAmount = Math.Min(Math.Round(depositRate * total, 0), o.MaxDepositAmount);
+        var maxRate = Math.Min(o.MaxDepositRate, .20m);
+        if (depositRate <= 0 || depositRate >= maxRate || decimal.Round(depositRate, 4) != depositRate)
+            return $"Tỷ lệ cọc phải lớn hơn 0% và nhỏ hơn {maxRate:P0}.";
+        depositAmount = ContractMoney.Deposit(total, depositRate, o.MaxDepositAmount);
+        if (depositAmount <= 0) return "Cọc phải ít nhất 1 VNĐ sau khi làm tròn.";
         return null;
     }
 
     /// Dùng cho nghiệm thu thủ công và tự nghiệm thu (BR-11).
-    public static void Approve(ContractDbContext db, Milestone m, ContractEntity c, bool auto)
+    public static void Approve(ContractDbContext db, Milestone m, ContractEntity c, bool auto, string? correlationId = null)
     {
         m.Status = MilestoneStatus.Approved;
         m.ApprovedAt = DateTime.UtcNow;
         m.AutoApproved = auto;
-        db.AddOutbox(new MilestoneApprovedEvent(c.Id, m.Id, c.EmployerId, c.FreelancerId, m.Amount, c.FeeRate, auto));
+        db.AddOutbox(new MilestoneApprovedEvent(c.Id, m.Id, c.EmployerId, c.FreelancerId, m.Amount, c.FeeRate, auto)
+            { CorrelationId = correlationId ?? Guid.NewGuid().ToString() });
     }
 
     // ===== Lượt 5 gọi lại 2 hàm này từ consumer MilestoneFunded / DepositHeld =====

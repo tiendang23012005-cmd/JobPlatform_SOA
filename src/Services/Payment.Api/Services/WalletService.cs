@@ -7,7 +7,7 @@ using Shared.Infrastructure.Outbox;
 
 namespace Payment.Api.Services;
 
-public class WalletService(PaymentDbContext db)
+public class WalletService(PaymentDbContext db, PaymentSimulator simulator)
 {
     public record CallbackResult(WalletTopUpItem? Payment, bool BalanceLimit = false);
 
@@ -70,7 +70,7 @@ public class WalletService(PaymentDbContext db)
     {
         var userId = await db.TopUpPayments.Where(x => x.Id == callback.TopUpId)
             .Select(x => (Guid?)x.Wallet.UserId).SingleOrDefaultAsync(ct);
-        if (userId is null) return new(null);
+        if (userId is null || !simulator.Allows(userId.Value)) return new(null);
 
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.LockWalletAsync(userId.Value, ct);

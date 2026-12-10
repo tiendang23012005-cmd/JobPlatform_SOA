@@ -1,0 +1,105 @@
+@page "/tranh-chap"
+@attribute [Authorize(Roles = "Admin,Employer,Freelancer")]
+@inject ContractApiService Api
+@inject AuthenticationStateProvider Auth
+@inject NavigationManager Nav
+@using Shared.Contracts.Payments
+
+<PageTitle>Hủy hợp đồng và tranh chấp · JobPlatform</PageTitle>
+<h2 class="fw-bold">Hủy hợp đồng và tranh chấp</h2>
+@if (error is not null) { <div class="alert alert-danger" role="alert">@error</div> }
+@if (contract is not null && contract.Status == "Active" && !contract.InDispute)
+{
+    <section class="card mb-3"><div class="card-body">
+        <h5>@contract.Title</h5>
+        <label for="case-kind">Loại yêu cầu</label>
+        <select id="case-kind" class="form-select mb-2" @bind="kind">
+            <option value="Dispute">Mở tranh chấp</option>
+            <option value="Mutual">Đề nghị hủy theo thỏa thuận</option>
+            <option value="Unilateral">Hủy trước khi có khoản giữ tiền</option>
+        </select>
+        @if (kind == "Dispute")
+        {
+            <label for="case-category">Nhóm vấn đề</label>
+            <select id="case-category" class="form-select mb-2" @bind="category">
+                <option>Phạm vi công việc</option><option>Tiến độ</option><option>Bàn giao</option><option>Nghiệm thu</option><option>Thanh toán</option>
+            </select>
+            <label for="case-milestone">Milestone liên quan</label>
+            <select id="case-milestone" class="form-select mb-2" @bind="milestoneId">
+                <option value="">Toàn bộ hợp đồng</option>
+                @foreach (var milestone in contract.Milestones)
+                { <option value="@milestone.Id">@milestone.Title</option> }
+            </select>
+            <label for="case-description">Mô tả</label>
+            <textarea id="case-description" class="form-control mb-2" maxlength="4000" @bind="description"></textarea>
+            <label for="case-evidence">Đường dẫn bằng chứng</label>
+            <input id="case-evidence" type="url" class="form-control mb-2" @bind="evidence" />
+        }
+        <label for="case-reason">Lý do</label>
+        <textarea id="case-reason" class="form-control mb-2" maxlength="1000" @bind="reason"></textarea>
+        @if (kind == "Mutual")
+        { <SettlementInputs Funds="funds" Milestones="contract.Milestones" @ref="allocation" /> }
+        <button class="btn btn-primary mt-2" disabled="@(busy || string.IsNullOrWhiteSpace(reason) || kind == "Mutual" && funds is null)" @onclick="Open">Gửi yêu cầu</button>
+    </div></section>
+}
+
+@if (rows is null) { <p>Đang tải hồ sơ…</p> }
+else if (rows.Count == 0) { <p>Chưa có hồ sơ.</p> }
+else
+{
+    <div class="list-group">
+        @foreach (var row in rows)
+        {
+            <a class="list-group-item list-group-item-action" href="tranh-chap/@row.Id">
+                <b>@row.Title</b> · @row.Category
+                <span class="badge bg-secondary">@ContractCaseVm.PhaseText(row.Phase)</span>
+                <small class="d-block text-muted">@row.CreatedAt.ToLocalTime().ToString("dd/MM/yyyy HH:mm")</small>
+            </a>
+        }
+    </div>
+}
+
+@code {
+    [SupplyParameterFromQuery] public Guid? ContractId { get; set; }
+    List<ContractCaseVm>? rows;
+    ContractVm? contract;
+    ContractFundSummary? funds;
+    SettlementInputs? allocation;
+    string kind = "Dispute", category = "Phạm vi công việc", reason = "", description = "", evidence = "";
+    Guid? milestoneId;
+    string? error;
+    bool busy;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        try
+        {
+            rows = await Api.CasesAsync(ContractId);
+            var user = (await Auth.GetAuthenticationStateAsync()).User;
+            if (ContractId is Guid id && !user.IsInRole("Admin"))
+            {
+                contract = await Api.GetAsync(id);
+                if (contract.Status == "Active") funds = await Api.FundsAsync(id);
+            }
+        }
+        catch (Exception ex) { error = ContractApiService.Error(ex); }
+    }
+
+    async Task Open()
+    {
+        busy = true; error = null;
+        try
+        {
+            var row = await Api.OpenCaseAsync(new
+            {
+                ContractId, Kind = kind == "Dispute" ? "Dispute" : "Cancellation", MilestoneId = milestoneId,
+                Category = kind == "Dispute" ? category : "Hủy hợp đồng", Reason = reason.Trim(),
+                Description = description, EvidenceUrl = string.IsNullOrWhiteSpace(evidence) ? null : evidence,
+                Unilateral = kind == "Unilateral", Plan = kind == "Mutual" ? allocation?.Read() : null
+            });
+            Nav.NavigateTo($"tranh-chap/{row.Id}");
+        }
+        catch (Exception ex) { error = ContractApiService.Error(ex); }
+        finally { busy = false; }
+    }
+}
