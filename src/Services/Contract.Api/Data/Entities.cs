@@ -35,6 +35,7 @@ public class ContractEntity
     public decimal DepositRate { get; set; }
     public decimal DepositAmount { get; set; }
     public bool DepositHeld { get; set; }      // lượt 5: Payment báo DepositHeld
+    public bool PaymentDepositConfirmed { get; set; }
     public bool InDispute { get; set; }        // lượt sau: tranh chấp -> chặn tự nghiệm thu
     public ContractStatus Status { get; set; } = ContractStatus.Draft;
     public int CurrentVersion { get; set; } = 1;
@@ -67,6 +68,7 @@ public class Milestone
     public decimal Amount { get; set; }
     public DateTime DueDate { get; set; }
     public MilestoneStatus Status { get; set; } = MilestoneStatus.Pending;
+    public bool PaymentEscrowConfirmed { get; set; }
     public int ProgressPercent { get; set; }
     public int RevisionCount { get; set; }
     public DateTime? SubmittedAt { get; set; }

@@ -20,7 +20,7 @@ public class WalletCallbackController(WalletService wallets, PaymentSimulator si
     public async Task<ActionResult<WalletTopUpItem>> Callback(WalletCallbackRequest request,
         [FromHeader(Name = PaymentCallbackSignature.Header)] string? signature, CancellationToken ct)
     {
-        if (!simulator.Enabled) return NotFound();
+        if (!simulator.AcceptsCallbackFrom(HttpContext.Connection.RemoteIpAddress)) return NotFound();
         if (!PaymentCallbackSignature.Verify(simulator.SigningKey, request, signature))
         {
             log.LogWarning("Callback nạp tiền sai chữ ký (request {TraceId}).", HttpContext.TraceIdentifier);

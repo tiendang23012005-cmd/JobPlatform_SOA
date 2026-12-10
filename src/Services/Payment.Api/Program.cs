@@ -1,12 +1,14 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.OpenApi.Models;
 using Payment.Api.Controllers;
 using Payment.Api.Data;
 using Payment.Api.Services;
 using Polly;
 using Shared.Infrastructure.Extensions;
+using Shared.Infrastructure.Messaging;
+using Shared.Contracts.Events;
+using Shared.Contracts.Payments;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -35,13 +37,31 @@ builder.Services.AddSwaggerGen(o =>
 });
 builder.Services.AddDbContext<PaymentDbContext>(o =>
     o.UseSqlServer(builder.Configuration.GetConnectionString("Default")));
-builder.Services.AddHealthChecks().AddDbContextCheck<PaymentDbContext>()
-    .AddCheck<RabbitMqHealthCheck>("RabbitMQ", HealthStatus.Degraded);
+builder.Services.AddHealthChecks().AddDbContextCheck<PaymentDbContext>();
 builder.Services.AddJobPlatformAuth(builder.Configuration);
 builder.Services.AddRabbitMq(builder.Configuration);
 builder.Services.AddOutboxPublisher<PaymentDbContext>();
 builder.Services.AddHostedService<WalletReconciliationService>();
 builder.Services.AddScoped<WalletService>();
+builder.Services.AddScoped<ContractFundsService>();
+builder.Services.AddFinancialConsumer<MilestoneApprovedEvent>("payment", "MilestoneApproved",
+    (evt, sp, ct) => sp.GetRequiredService<ContractFundsService>().ReleaseAsync(evt, ct));
+builder.Services.AddFinancialConsumer<FinancialCaseRequestedEvent>("payment", "FinancialCaseRequested",
+    (evt, sp, ct) => sp.GetRequiredService<ContractFundsService>().ApplyCaseAsync(evt, ct));
+builder.Services.AddFinancialConsumer<ContractFinancialEvent>("payment", nameof(FundEventKind.ContractCompleted),
+    (evt, sp, ct) => sp.GetRequiredService<ContractFundsService>().CompleteAsync(evt, ct));
+builder.Services.AddHttpClient<ContractFundingClient>(client =>
+    client.BaseAddress = new Uri(builder.Configuration["Services:Contract"] ?? "http://localhost:5003/"))
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
+    .AddStandardResilienceHandler(o =>
+    {
+        o.TotalRequestTimeout.Timeout = TimeSpan.FromSeconds(5);
+        o.AttemptTimeout.Timeout = TimeSpan.FromSeconds(2);
+        o.Retry.MaxRetryAttempts = 2;
+        o.Retry.Delay = TimeSpan.FromMilliseconds(200);
+        o.Retry.BackoffType = DelayBackoffType.Exponential;
+        o.CircuitBreaker.SamplingDuration = TimeSpan.FromSeconds(10);
+    });
 builder.Services.AddSingleton<PaymentSimulator>();
 
 builder.Services.AddHttpClient<WalletAccountFilter>(client =>

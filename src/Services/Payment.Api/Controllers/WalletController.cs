@@ -19,13 +19,14 @@ public class WalletController(WalletService wallets, PaymentSimulator simulator,
 
     [HttpGet("me")]
     public async Task<ActionResult<WalletItem>> Me(CancellationToken ct) =>
-        Ok(await wallets.GetAsync(UserId, simulator.Enabled, ct));
+        Ok(await wallets.GetAsync(UserId, ct));
 
     [HttpPost("top-up")]
     public async Task<ActionResult<WalletTopUpItem>> TopUp(TopUpRequest request, CancellationToken ct)
     {
         if (!simulator.Enabled)
-            return StatusCode(503, new { error = "Dịch vụ nạp tiền mô phỏng đang tắt." });
+            return StatusCode(503, new { error = PaymentSimulator.DisabledMessage });
+        if (!simulator.Allows(UserId)) return TopUpForbidden();
 
         var payment = await wallets.StartTopUpAsync(UserId, request, HttpContext.TraceIdentifier, ct);
         if (payment is null)
@@ -45,6 +46,7 @@ public class WalletController(WalletService wallets, PaymentSimulator simulator,
     public async Task<ActionResult<WalletTopUpItem>> CompleteMock(Guid id, MockPaymentRequest request, CancellationToken ct)
     {
         if (!simulator.Enabled) return NotFound();
+        if (!simulator.Allows(UserId)) return TopUpForbidden();
 
         var callback = await wallets.GetMockCallbackAsync(UserId, id, request.Success!.Value, ct);
         if (callback is null) return NotFound(new { error = "Không tìm thấy yêu cầu nạp tiền." });
@@ -62,4 +64,7 @@ public class WalletController(WalletService wallets, PaymentSimulator simulator,
         [Range(1, 1000000, ErrorMessage = "Số trang không hợp lệ.")] int page = 1,
         [Range(1, 100, ErrorMessage = "Kích thước trang phải từ 1 đến 100.")] int pageSize = 10) =>
         Ok(await wallets.GetTransactionsAsync(UserId, page, pageSize, ct));
+
+    private ObjectResult TopUpForbidden() =>
+        StatusCode(StatusCodes.Status403Forbidden, new { error = PaymentSimulator.RestrictedMessage });
 }

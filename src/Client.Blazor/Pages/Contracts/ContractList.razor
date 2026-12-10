@@ -1,61 +1,153 @@
 @page "/hop-dong"
-@attribute [Authorize]
+@attribute [Authorize(Roles = "Employer,Freelancer")]
 @inject ContractApiService Api
 @inject AuthenticationStateProvider Auth
+@using static Client.Blazor.Services.ContractPresentation
 
-<PageTitle>Hợp đồng · JobPlatform</PageTitle>
-<h2 class="fw-bold mb-1">Hợp đồng</h2>
-<p class="text-muted">Hợp đồng của bạn và các đơn đã chấp nhận cần lập hợp đồng.</p>
+<PageTitle>Hợp đồng của tôi · JobPlatform</PageTitle>
+<div class="contract-workspace">
+    <header class="contract-hero">
+        <div>
+            <h1>Hợp đồng của tôi</h1>
+            @if (roleReady)
+            {
+                <p>@(employer ? "Quản lý hợp đồng, ký quỹ và theo dõi tiến độ Freelancer." : "Theo dõi hợp đồng, tiền đặt cọc và các công việc đang thực hiện.")</p>
+            }
+        </div>
+        <button type="button" class="btn btn-outline-primary" disabled="@loading" @onclick="Load"><i class="bi bi-arrow-clockwise" aria-hidden="true"></i> Làm mới</button>
+    </header>
 
-@if (error is not null) { <div class="alert alert-danger">@error</div> }
-
-@if (apps.Count > 0)
-{
-    <div class="card mb-4"><div class="card-body">
-        <h5 class="fw-bold">Đơn đã chấp nhận, chưa có hợp đồng</h5>
-        @foreach (var a in apps)
+    @if (loading)
+    {
+        <div class="contract-metric-grid placeholder-glow" role="status">
+            <span class="visually-hidden">Đang tải hợp đồng…</span>
+            @for (var i = 0; i < 4; i++) { <div class="card contract-metric"><span class="placeholder col-8"></span><span class="placeholder col-4"></span></div> }
+        </div>
+    }
+    else
+    {
+        @if (error is not null) { <div class="alert alert-danger" role="alert">@error <button type="button" class="btn btn-outline-danger btn-sm ms-2" @onclick="Load">Thử lại</button></div> }
+        @if (rows is not null)
         {
-            <div class="d-flex justify-content-between align-items-center border-bottom py-2">
-                <div><strong>@a.JobTitle</strong> <span class="text-muted">· đề xuất @a.ProposedBudget.ToString("N0") ₫</span></div>
-                <a class="btn btn-primary btn-sm" href="hop-dong/tao/@a.ApplicationId">Tạo hợp đồng</a>
-            </div>
+            <section class="contract-metric-grid" aria-label="Thống kê hợp đồng của tài khoản">
+                @foreach (var metric in Metrics(rows))
+                {
+                    <div class="card contract-metric"><span class="contract-icon @metric.Tone"><i class="bi @metric.Icon" aria-hidden="true"></i></span><div><small>@metric.Label</small><strong>@metric.Value</strong></div></div>
+                }
+            </section>
         }
-    </div></div>
-}
-
-@if (loading) { <p>Đang tải…</p> }
-else if (rows.Count == 0) { <p class="text-muted">Chưa có hợp đồng nào.</p> }
-else
-{
-    <div class="table-responsive"><table class="table align-middle">
-        <thead><tr><th>Công việc</th><th>Giá trị</th><th>Trạng thái</th><th>Phiên bản</th><th>Hạn ký</th><th></th></tr></thead>
-        <tbody>
-        @foreach (var c in rows)
+        @if (employer && apps is { Count: > 0 })
         {
-            <tr>
-                <td>@c.Title</td><td>@c.TotalAmount.ToString("N0") ₫</td>
-                <td><span class="badge bg-secondary">@ContractApiService.StatusText(c.Status)</span></td>
-                <td>v@c.CurrentVersion</td>
-                <td>@(c.Status == "Draft" ? c.ExpiresAt.ToLocalTime().ToString("dd/MM/yyyy HH:mm") : "")</td>
-                <td><a class="btn btn-outline-primary btn-sm" href="hop-dong/@c.Id">Mở</a></td>
-            </tr>
+            <section class="card contract-panel" aria-labelledby="contract-apps-heading">
+                <div class="contract-panel-head"><h2 id="contract-apps-heading"><i class="bi bi-file-earmark-plus" aria-hidden="true"></i> Đơn đã chấp nhận, chưa có hợp đồng</h2><span class="contract-muted">@apps.Count đơn</span></div>
+                @foreach (var app in apps)
+                {
+                    <div class="contract-app" @key="app.ApplicationId"><div><strong>@app.JobTitle</strong><small>Giá đề xuất @Ui.Vnd(app.ProposedBudget)</small></div><a class="btn btn-primary btn-sm" href="hop-dong/tao/@app.ApplicationId">Tạo hợp đồng</a></div>
+                }
+            </section>
         }
-        </tbody>
-    </table></div>
-}
+        else if (appError is not null)
+        {
+            <div class="alert alert-warning" role="alert">@appError <button type="button" class="btn btn-outline-secondary btn-sm ms-2" @onclick="Load">Thử lại</button></div>
+        }
+        @if (rows is not null)
+        {
+            <section class="card contract-panel" aria-labelledby="contracts-heading">
+                <div class="contract-panel-head"><div><h2 id="contracts-heading">Danh sách hợp đồng</h2><p class="contract-muted">Bộ lọc áp dụng cho @rows.Count hợp đồng của tài khoản này đã tải.</p></div><span class="contract-muted" aria-live="polite">@filtered.Count kết quả</span></div>
+                <div class="contract-filters">
+                    <div><label for="contract-search" class="form-label">Tên công việc hoặc hợp đồng</label><input id="contract-search" type="search" class="form-control" placeholder="Nhập tên để tìm" @bind="keyword" @bind:event="oninput" @bind:after="ApplyFilters" /></div>
+                    <div><label for="contract-filter-status" class="form-label">Trạng thái</label><select id="contract-filter-status" class="form-select" @bind="status" @bind:after="ApplyFilters">
+                        <option value="">Tất cả trạng thái</option>
+                        @foreach (var value in Statuses) { <option value="@value">@ContractApiService.StatusText(value)</option> }
+                    </select></div>
+                    <div><label for="contract-sort" class="form-label">Sắp xếp theo ngày tạo</label><select id="contract-sort" class="form-select" @bind="sort" @bind:after="ApplyFilters"><option value="new">Mới nhất</option><option value="old">Cũ nhất</option></select></div>
+                </div>
+                @if (filtered.Count == 0)
+                {
+                    <div class="contract-empty"><i class="bi bi-folder2-open" aria-hidden="true"></i><h3>@(rows.Count == 0 ? "Bạn chưa có hợp đồng" : "Không tìm thấy hợp đồng phù hợp")</h3>
+                        @if (rows.Count > 0) { <button type="button" class="btn btn-light-blue" @onclick="ClearFilters">Xóa bộ lọc</button> }
+                    </div>
+                }
+                else
+                {
+                    <div class="contract-cards">
+                        @foreach (var contract in filtered.Skip((currentPage - 1) * PageSize).Take(PageSize))
+                        {
+                            <article class="contract-tile" @key="contract.Id">
+                                <div class="contract-tile-top"><span class="contract-chip @ContractTone(contract.Status)">@ListStatus(contract.Status)</span><span class="contract-muted">v@(contract.CurrentVersion)</span></div>
+                                <h3>@contract.Title</h3>
+                                <dl class="contract-tile-meta"><div><dt>Giá trị hợp đồng</dt><dd>@Ui.Vnd(contract.TotalAmount)</dd></div><div><dt>Hạn ký</dt><dd title="@(contract.Status == "Draft" ? null : "Chỉ áp dụng khi hợp đồng chờ ký")">@(contract.Status == "Draft" && contract.ExpiresAt != default ? UtcInstant(contract.ExpiresAt).ToLocalTime().ToString("dd/MM/yyyy HH:mm") : "—")</dd></div></dl>
+                                <div class="contract-tile-footer">
+                                    @if (contract.Status is "Draft" or "Active") { <span class="contract-muted">@ListHint(contract.Status, employer)</span> }
+                                    <a class="btn btn-light-blue btn-sm" href="hop-dong/@contract.Id" aria-label="Xem chi tiết @contract.Title">Xem chi tiết <i class="bi bi-chevron-right" aria-hidden="true"></i></a>
+                                </div>
+                            </article>
+                        }
+                    </div>
+                    <nav class="contract-pagination" aria-label="Phân trang hợp đồng"><span>Trang @currentPage / @LastPage</span><div class="d-flex flex-wrap gap-2">
+                        <button type="button" class="btn btn-outline-secondary btn-sm" disabled="@(currentPage <= 1)" @onclick="() => currentPage--">Trang trước</button>
+                        <button type="button" class="btn btn-outline-secondary btn-sm" disabled="@(currentPage >= LastPage)" @onclick="() => currentPage++">Trang sau</button>
+                    </div></nav>
+                }
+            </section>
+        }
+    }
+</div>
 
 @code {
-    List<ContractRow> rows = []; List<AcceptedApp> apps = []; bool loading = true; string? error;
+    private static readonly string[] Statuses = ["Draft", "Active", "Completed", "Cancelled", "Expired"];
+    private const int PageSize = 6;
+    private List<ContractRow>? rows;
+    private List<AcceptedApp>? apps;
+    private IReadOnlyList<ContractRow> filtered = [];
+    private bool loading, roleReady, employer;
+    private string? error, appError;
+    private string keyword = "", status = "", sort = "new";
+    private int currentPage = 1;
+    private int LastPage => (filtered.Count + PageSize - 1) / PageSize;
 
     protected override async Task OnInitializedAsync()
     {
-        try
-        {
-            rows = await Api.MineAsync();
-            var user = (await Auth.GetAuthenticationStateAsync()).User;
-            if (user.IsInRole("Employer")) apps = await Api.AcceptedAppsAsync();
-        }
-        catch (Exception ex) { error = ContractApiService.Error(ex); }
+        employer = (await Auth.GetAuthenticationStateAsync()).User.IsInRole("Employer");
+        roleReady = true;
+        await Load();
+    }
+
+    private async Task Load()
+    {
+        if (loading) return;
+        loading = true;
+        error = appError = null;
+        var list = LoadList();
+        await Task.WhenAll(list, employer ? LoadApplications() : Task.CompletedTask);
         loading = false;
     }
+
+    private async Task LoadList()
+    {
+        try { rows = await Api.MineAsync(); ApplyFilters(); }
+        catch (Exception ex) { rows = null; error = ContractApiService.Error(ex); }
+    }
+
+    private async Task LoadApplications()
+    {
+        try { apps = await Api.AcceptedAppsAsync(); }
+        catch (Exception) { apps = null; appError = "Chưa tải được các đơn đủ điều kiện lập hợp đồng."; }
+    }
+
+    private void ApplyFilters()
+    {
+        filtered = Filter(rows ?? [], keyword, status, oldestFirst: sort == "old");
+        currentPage = 1;
+    }
+
+    private void ClearFilters() { keyword = status = ""; sort = "new"; ApplyFilters(); }
+
+    private static (string Label, string Icon, string Tone, int Value)[] Metrics(IReadOnlyList<ContractRow> source) =>
+    [
+        ("Tổng hợp đồng", "bi-folder2-open", "info", source.Count),
+        ("Chờ ký", "bi-pen", "warning", source.Count(x => x.Status == "Draft")),
+        ("Đang hiệu lực", "bi-play-circle", "positive", source.Count(x => x.Status == "Active")),
+        ("Đã hoàn thành", "bi-check2-circle", "info", source.Count(x => x.Status == "Completed"))
+    ];
 }

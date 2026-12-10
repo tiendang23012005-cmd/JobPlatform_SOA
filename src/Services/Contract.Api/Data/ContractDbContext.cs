@@ -11,6 +11,17 @@ public class ContractDbContext(DbContextOptions<ContractDbContext> options) : Db
     public DbSet<ProgressUpdate> ProgressUpdates => Set<ProgressUpdate>();
     public DbSet<Submission> Submissions => Set<Submission>();
     public DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
+    public DbSet<ContractCase> Cases => Set<ContractCase>();
+    public DbSet<ContractFinancialReceipt> FinancialReceipts => Set<ContractFinancialReceipt>();
+
+    internal Task LockContractAsync(Guid id, CancellationToken ct) => Database.IsSqlServer()
+        ? Database.ExecuteSqlInterpolatedAsync($"""
+            DECLARE @result int;
+            EXEC @result = sys.sp_getapplock @Resource = {$"Contract.Finance:{id:D}"},
+                @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 10000;
+            IF @result < 0 THROW 51002, N'Không lấy được khóa xử lý hợp đồng.', 1;
+            """, ct)
+        : Task.CompletedTask;
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -42,5 +53,14 @@ public class ContractDbContext(DbContextOptions<ContractDbContext> options) : Db
             e.HasMany(x => x.Submissions).WithOne().HasForeignKey(s => s.MilestoneId);
         });
         b.Entity<OutboxMessage>().HasKey(x => x.Id);
+        b.Entity<ContractFinancialReceipt>().HasKey(x => x.EventId);
+        b.Entity<ContractCase>(e =>
+        {
+            e.Property(x => x.Id).ValueGeneratedNever();
+            e.HasIndex(x => x.ContractId).IsUnique().HasFilter("[IsOpen] = 1");
+            e.HasOne(x => x.Contract).WithMany().HasForeignKey(x => x.ContractId).OnDelete(DeleteBehavior.Restrict);
+            e.HasMany(x => x.Entries).WithOne().HasForeignKey(x => x.CaseId).OnDelete(DeleteBehavior.Restrict);
+        });
+        b.Entity<ContractCaseEntry>().Property(x => x.Id).ValueGeneratedNever();
     }
 }

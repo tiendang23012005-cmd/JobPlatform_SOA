@@ -1,0 +1,151 @@
+@inject ContractApiService Api
+
+<PageTitle>Quản lý hủy hợp đồng & tranh chấp · JobPlatform</PageTitle>
+<div class="admin-cases">
+    <header class="case-hero">
+        <div>
+            <h1>Quản lý hủy hợp đồng &amp; tranh chấp</h1>
+            <p>Theo dõi, xem xét và giải quyết các yêu cầu liên quan đến hợp đồng.</p>
+        </div>
+        <button type="button" class="btn btn-outline-primary" disabled="@loading" @onclick="Reload"><i class="bi bi-arrow-clockwise" aria-hidden="true"></i> Làm mới</button>
+    </header>
+
+    @if (loading)
+    {
+        <div class="case-stat-grid placeholder-glow" role="status">
+            <span class="visually-hidden">Đang tải danh sách hồ sơ…</span>
+            @for (var i = 0; i < 4; i++) { <div class="card case-stat"><span class="placeholder col-7"></span><span class="placeholder col-4"></span></div> }
+        </div>
+    }
+    else if (error is not null)
+    {
+        <div class="alert alert-danger" role="alert">@error <button type="button" class="btn btn-outline-danger btn-sm ms-2" @onclick="Reload">Thử lại</button></div>
+    }
+    else if (rows is not null)
+    {
+        <section aria-label="Thống kê hồ sơ đã tải" class="case-summary">
+            <div class="case-stat-grid">
+                @foreach (var metric in Metrics(rows))
+                {
+                    <div class="card case-stat">
+                        <span class="case-stat-icon @metric.Style"><i class="bi @metric.Icon" aria-hidden="true"></i></span>
+                        <div><div class="case-stat-label">@metric.Label</div><strong>@metric.Count</strong></div>
+                    </div>
+                }
+            </div>
+            <p class="case-scope mb-0">Thống kê và bộ lọc áp dụng cho @rows.Count hồ sơ đã tải. API cung cấp tối đa 100 hồ sơ gần nhất.</p>
+        </section>
+
+        <section class="card case-panel" aria-labelledby="case-list-heading">
+            <div class="case-panel-heading">
+                <h2 id="case-list-heading">Danh sách hồ sơ</h2>
+                <span class="case-scope" aria-live="polite">@filtered.Count kết quả</span>
+            </div>
+            <div class="case-filters">
+                <div>
+                    <label class="form-label" for="admin-case-search">Tên hợp đồng</label>
+                    <input id="admin-case-search" type="search" class="form-control" placeholder="Nhập tên hợp đồng" @bind="search" @bind:event="oninput" @bind:after="ResetPage" />
+                </div>
+                <div>
+                    <label class="form-label" for="admin-case-kind">Loại yêu cầu</label>
+                    <select id="admin-case-kind" class="form-select" @bind="kind" @bind:after="ResetPage">
+                        <option value="">Tất cả loại</option><option value="Dispute">Tranh chấp</option><option value="Cancellation">Hủy hợp đồng</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="form-label" for="admin-case-phase">Trạng thái</label>
+                    <select id="admin-case-phase" class="form-select" @bind="phase" @bind:after="ResetPage">
+                        <option value="">Tất cả trạng thái</option>
+                        @foreach (var status in Phases) { <option value="@status">@ContractCaseVm.PhaseText(status)</option> }
+                    </select>
+                </div>
+                <div>
+                    <label class="form-label" for="admin-case-sort">Sắp xếp</label>
+                    <select id="admin-case-sort" class="form-select" @bind="sort" @bind:after="ResetPage">
+                        <option value="new">Mới nhất</option><option value="old">Cũ nhất</option>
+                    </select>
+                </div>
+            </div>
+            @if (filtered.Count == 0)
+            {
+                <div class="case-empty">
+                    <i class="bi bi-inbox" aria-hidden="true"></i>
+                    <h3>@(rows.Count == 0 ? "Chưa có hồ sơ" : "Không tìm thấy hồ sơ phù hợp")</h3>
+                    @if (rows.Count > 0) { <button type="button" class="btn btn-light-blue" @onclick="ClearFilters">Xóa bộ lọc</button> }
+                </div>
+            }
+            else
+            {
+                <div class="case-list-table" role="table" aria-label="Hồ sơ tranh chấp">
+                    <div role="row" class="case-list-row case-list-header">
+                        <div role="columnheader">Hợp đồng</div><div role="columnheader">Loại yêu cầu</div><div role="columnheader">Ngày tạo</div><div role="columnheader">Trạng thái</div><div role="columnheader" class="text-end">Hành động</div>
+                    </div>
+                    @foreach (var item in filtered.Skip((currentPage - 1) * PageSize).Take(PageSize))
+                    {
+                        <div role="row" class="case-list-row" @key="item.Id">
+                            <div role="cell" class="case-list-title"><strong>@item.Title</strong><span>@item.Category</span></div>
+                            <div role="cell" class="case-list-kind">@ContractCaseVm.KindText(item.Kind)</div>
+                            <div role="cell" class="case-list-date"><time datetime="@item.CreatedAt.ToString("O")">@item.CreatedAt.ToLocalTime().ToString("dd/MM/yyyy HH:mm")</time></div>
+                            <div role="cell" class="case-list-phase"><span class="case-status @ContractCaseVm.PhaseStyle(item.Phase)">@ContractCaseVm.PhaseText(item.Phase)</span></div>
+                            <div role="cell" class="case-list-action"><a class="btn btn-light-blue btn-sm" href="tranh-chap/@item.Id" aria-label="Xem chi tiết @item.Title">Xem chi tiết <i class="bi bi-chevron-right" aria-hidden="true"></i></a></div>
+                        </div>
+                    }
+                </div>
+                <nav class="case-pagination" aria-label="Phân trang hồ sơ">
+                    <span>Trang @currentPage / @LastPage</span>
+                    <div class="d-flex gap-2">
+                        <button class="btn btn-outline-secondary btn-sm" disabled="@(currentPage <= 1)" @onclick="() => currentPage--">Trang trước</button>
+                        <button class="btn btn-outline-secondary btn-sm" disabled="@(currentPage >= LastPage)" @onclick="() => currentPage++">Trang sau</button>
+                    </div>
+                </nav>
+            }
+        </section>
+    }
+</div>
+
+@code {
+    [Parameter] public Guid? ContractId { get; set; }
+
+    private static readonly string[] Phases = ["Proposed", "HoldPending", "UnderReview", "AwaitingEvidence", "SettlementPending", "Resolved", "Rejected"];
+    private const int PageSize = 8;
+    private List<ContractCaseVm>? rows;
+    private IReadOnlyList<ContractCaseVm> filtered = [];
+    private bool loading;
+    private string? error;
+    private string search = "", kind = "", phase = "", sort = "new";
+    private int currentPage = 1;
+    private int LastPage => (filtered.Count + PageSize - 1) / PageSize;
+
+    protected override Task OnParametersSetAsync() => Reload();
+
+    private async Task Reload()
+    {
+        if (loading) return;
+        loading = true;
+        error = null;
+        try { rows = await Api.CasesAsync(ContractId); ResetPage(); }
+        catch (Exception) { error = "Không tải được danh sách hồ sơ. Vui lòng thử lại."; }
+        finally { loading = false; }
+    }
+
+    private void ResetPage()
+    {
+        var keyword = search.Trim();
+        var results = (rows ?? []).Where(x =>
+            (keyword.Length == 0 || x.Title.Contains(keyword, StringComparison.CurrentCultureIgnoreCase)) &&
+            (kind.Length == 0 || x.Kind == kind) && (phase.Length == 0 || x.Phase == phase));
+        filtered = (sort == "old" ? results.OrderBy(x => x.CreatedAt).ThenBy(x => x.Id)
+            : results.OrderByDescending(x => x.CreatedAt).ThenByDescending(x => x.Id)).ToArray();
+        currentPage = 1;
+    }
+
+    private void ClearFilters() { search = kind = phase = ""; sort = "new"; ResetPage(); }
+
+    private static (string Label, string Icon, string Style, int Count)[] Metrics(IReadOnlyList<ContractCaseVm> source) =>
+    [
+        ("Tổng hồ sơ đã tải", "bi-folder2-open", "review", source.Count),
+        ("Đang chờ xử lý", "bi-hourglass-split", "waiting", source.Count(r => r.Phase is "Proposed" or "HoldPending" or "SettlementPending")),
+        ("Đang xem xét / bổ sung", "bi-search", "review", source.Count(r => r.Phase is "UnderReview" or "AwaitingEvidence")),
+        ("Đã giải quyết", "bi-check2-circle", "resolved", source.Count(r => r.Phase == "Resolved"))
+    ];
+}

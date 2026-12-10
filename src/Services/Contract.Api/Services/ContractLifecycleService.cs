@@ -25,17 +25,26 @@ public class ContractLifecycleService(IServiceScopeFactory scopes, IOptionsMonit
         var db = scope.ServiceProvider.GetRequiredService<ContractDbContext>();
         var now = DateTime.UtcNow;
 
-        // Hết hạn ký sau 7 ngày
-        foreach (var c in await db.Contracts.Where(c => c.Status == ContractStatus.Draft && c.ExpiresAt <= now).ToListAsync(ct))
-            c.Status = ContractStatus.Expired;
-
-        // Tự nghiệm thu sau N ngày không phản hồi và không tranh chấp
         var limit = now.AddDays(-opt.CurrentValue.AutoApproveDays);
-        var due = await db.Milestones.Include(m => m.Contract)
-            .Where(m => m.Status == MilestoneStatus.Submitted && m.SubmittedAt <= limit && !m.Contract.InDispute)
-            .ToListAsync(ct);
-        foreach (var m in due) ContractDomain.Approve(db, m, m.Contract, auto: true);
-
-        await db.SaveChangesAsync(ct);
+        var candidates = await db.Contracts
+            .Where(c => c.Status == ContractStatus.Draft && c.ExpiresAt <= now ||
+                c.Status == ContractStatus.Active && !c.InDispute && c.PaymentDepositConfirmed &&
+                c.Milestones.Any(m => m.Status == MilestoneStatus.Submitted && m.PaymentEscrowConfirmed && m.SubmittedAt <= limit))
+            .Select(c => c.Id).ToListAsync(ct);
+        foreach (var id in candidates)
+        {
+            using var work = scopes.CreateScope();
+            var current = work.ServiceProvider.GetRequiredService<ContractDbContext>();
+            await using var tx = await current.Database.BeginTransactionAsync(ct);
+            await current.LockContractAsync(id, ct);
+            var c = await current.Contracts.Include(x => x.Milestones).SingleAsync(x => x.Id == id, ct);
+            if (c.Status == ContractStatus.Draft && c.ExpiresAt <= now) c.Status = ContractStatus.Expired;
+            if (c.Status == ContractStatus.Active && !c.InDispute && c.PaymentDepositConfirmed)
+                foreach (var m in c.Milestones.Where(m => m.Status == MilestoneStatus.Submitted &&
+                    m.PaymentEscrowConfirmed && m.SubmittedAt <= limit))
+                    ContractDomain.Approve(current, m, c, auto: true);
+            await current.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+        }
     }
 }

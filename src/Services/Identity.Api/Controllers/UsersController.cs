@@ -201,29 +201,47 @@ public class UsersController(
     [AllowAnonymous]
     public async Task<IActionResult> GetUserEmail(Guid id)
     {
+        if (!HasInternalKey()) return Unauthorized();
+        var user = await db.Users
+            .Where(x => x.Id == id)
+            .Select(x => new { x.Id, x.Email })
+            .FirstOrDefaultAsync();
+        return user is null ? NotFound() : Ok(user);
+    }
+
+    [HttpGet("internal/notification-admins")]
+    [AllowAnonymous]
+    public async Task<IActionResult> NotificationAdmins(CancellationToken ct)
+    {
+        if (!HasInternalKey()) return Unauthorized();
+        return Ok(await db.Users.Where(x => x.Role == Roles.Admin && x.Status == UserStatus.Active)
+            .Select(x => x.Id).ToListAsync(ct));
+    }
+
+    [HttpGet("internal/{id:guid}/status")]
+    [AllowAnonymous]
+    public async Task<IActionResult> InternalStatus(Guid id, CancellationToken ct)
+    {
+        if (!HasInternalKey()) return Unauthorized();
+        var account = await db.Users.Where(x => x.Id == id)
+            .Select(x => new { x.Id, x.Role, x.Status, x.IsVerified }).SingleOrDefaultAsync(ct);
+        return account is null ? NotFound() : Ok(account);
+    }
+
+    private bool HasInternalKey()
+    {
         var expectedKey = configuration["InternalApi:Key"];
         var providedKey = Request.Headers["X-Internal-Api-Key"].ToString();
 
         if (string.IsNullOrWhiteSpace(expectedKey) ||
             string.IsNullOrWhiteSpace(providedKey))
-            return Unauthorized();
+            return false;
 
         var expectedBytes = Encoding.UTF8.GetBytes(expectedKey);
         var providedBytes = Encoding.UTF8.GetBytes(providedKey);
 
-        if (expectedBytes.Length != providedBytes.Length ||
-            !CryptographicOperations.FixedTimeEquals(expectedBytes, providedBytes))
-            return Unauthorized();
-
-        var user = await db.Users
-            .Where(x => x.Id == id)
-            .Select(x => new { x.Id, x.Email })
-            .FirstOrDefaultAsync();
-
-        if (user is null)
-            return NotFound();
-
-        return Ok(user);
+        return expectedBytes.Length == providedBytes.Length &&
+            CryptographicOperations.FixedTimeEquals(expectedBytes, providedBytes);
     }
 
     private Guid CurrentUserId() => Guid.Parse(User.FindFirstValue("sub")!);

@@ -1,0 +1,33 @@
+# Overlay cho máy thành viên. !override thay toàn bộ binding trong Docker Compose gốc.
+services:
+  sqlserver:
+    ports: !override ["127.0.0.1:14330:1433"]
+    environment:
+      MSSQL_SA_PASSWORD: "${SA_PASSWORD:?Set SA_PASSWORD in .env}"
+  rabbitmq:
+    ports: !override ["127.0.0.1:5672:5672", "127.0.0.1:15672:15672"]
+  identity-api:
+    ports: !override ["127.0.0.1:5001:8080"]
+    environment:
+      Jwt__Key: "${JWT_KEY:?Set JWT_KEY in .env}"
+      Seed__AdminEmail: "${SEED_ADMIN_EMAIL:?Set SEED_ADMIN_EMAIL in .env}"
+      Seed__AdminPassword: "${SEED_ADMIN_PASSWORD:?Set SEED_ADMIN_PASSWORD in .env}"
+  job-api:
+    ports: !override ["127.0.0.1:5002:8080"]
+  contract-api:
+    ports: !override ["127.0.0.1:5003:8080"]
+  payment-api:
+    ports: !override ["127.0.0.1:5004:8080"]
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      PaymentSimulator__Enabled: "false"
+      PaymentSimulator__SigningKey: ""
+      PaymentSimulator__CallbackBaseUrl: http://127.0.0.1:8080/
+  notification-api:
+    ports: !override ["127.0.0.1:5005:8080"]
+  gateway:
+    ports: !override ["127.0.0.1:5000:8080"]
+  mailpit:
+    image: axllent/mailpit:v1.27.4
+    profiles: [smtp-sandbox]
+    ports: ["127.0.0.1:8025:8025"]

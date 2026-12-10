@@ -1,0 +1,14 @@
+<dl class="case-preview-lines">
+    <div><dt>Ký quỹ đang giữ</dt><dd>@Ui.Vnd(Model.Escrow)</dd></div>
+    <div><dt>Giải ngân trước phí</dt><dd>@Ui.Vnd(Model.Gross)</dd></div>
+    <div><dt>Phí nền tảng dự kiến</dt><dd>@Ui.Vnd(Model.Fee)</dd></div>
+    <div class="case-preview-emphasis"><dt>Freelancer dự kiến nhận</dt><dd>@Ui.Vnd(Model.Net)</dd></div>
+    <div><dt>Hoàn ký quỹ cho nhà tuyển dụng</dt><dd>@Ui.Vnd(Model.EmployerRefund)</dd></div>
+    <div><dt>Cọc đang giữ</dt><dd>@Ui.Vnd(Model.Deposit)</dd></div>
+    <div><dt>Cọc chuyển cho nhà tuyển dụng</dt><dd>@Ui.Vnd(Model.DepositToEmployer)</dd></div>
+    <div><dt>Hoàn cọc cho Freelancer</dt><dd>@Ui.Vnd(Model.FreelancerRefund)</dd></div>
+</dl>
+
+@code {
+    [Parameter, EditorRequired] public SettlementPreview Model { get; set; } = default!;
+}

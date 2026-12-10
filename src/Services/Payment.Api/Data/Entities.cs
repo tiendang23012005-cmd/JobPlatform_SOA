@@ -34,6 +34,8 @@ public class WalletTransaction
     public string Type { get; set; } = TopUp;
     public decimal Amount { get; set; }
     public Guid? RefId { get; set; }
+    public decimal AvailableDelta { get; set; }
+    public decimal LockedDelta { get; set; }
     public string IdempotencyKey { get; set; } = "";
     public string Status { get; set; } = TopUpStatus.Success;
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;

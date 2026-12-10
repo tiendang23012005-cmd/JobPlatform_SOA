@@ -1,6 +1,7 @@
 @implements IDisposable
 @inject HttpClient Http
 @inject NavigationManager Nav
+@inject NotificationChanges Changes
 
 <a class="jp-icon-btn" href="notifications" title="Thông báo">
     <i class="bi bi-bell"></i>
@@ -9,25 +10,38 @@
 
 @code {
     private int unread;
+    private int version;
 
     protected override async Task OnInitializedAsync()
     {
         Nav.LocationChanged += OnLocationChanged;
+        Changes.Updated += Refresh;
         await Load();
     }
 
     private void OnLocationChanged(object? sender, LocationChangedEventArgs e) =>
-        _ = InvokeAsync(async () => { await Load(); StateHasChanged(); });
+        Refresh();
+
+    private void Refresh() => _ = InvokeAsync(async () => { await Load(); StateHasChanged(); });
 
     private async Task Load()
     {
+        var request = ++version;
         try
         {
-            var list = await Http.GetFromJsonAsync<List<NotificationItem>>("api/v1/notifications");
-            unread = list?.Count(n => !n.IsRead) ?? 0;
+            var result = await Http.GetFromJsonAsync<UnreadTotal>("api/v1/notifications/unread-count");
+            if (request == version) unread = result?.UnreadCount ?? 0;
         }
-        catch { unread = 0; }
+        catch (HttpRequestException) { }
+        catch (System.Text.Json.JsonException) { }
     }
 
-    public void Dispose() => Nav.LocationChanged -= OnLocationChanged;
+    public void Dispose()
+    {
+        version++;
+        Nav.LocationChanged -= OnLocationChanged;
+        Changes.Updated -= Refresh;
+    }
+
+    private sealed record UnreadTotal(int UnreadCount);
 }

@@ -1,0 +1,276 @@
+@using Shared.Contracts.Payments
+@using static Client.Blazor.Services.DisputePresentation
+@implements IAsyncDisposable
+@inject ContractApiService Api
+@inject IJSRuntime JS
+
+<section class="card case-panel case-decision" aria-labelledby="case-action-heading">
+    <div class="case-panel-heading"><h2 id="case-action-heading"><i class="bi bi-shield-check" aria-hidden="true"></i> Xử lý tranh chấp</h2></div>
+    <div class="case-action-body">
+        @if (error is not null) { <div class="alert alert-danger" role="alert">@error</div> }
+        <fieldset class="case-action-options" disabled="@busy">
+            <legend class="visually-hidden">Chọn hành động</legend>
+            @foreach (var option in Options)
+            {
+                var locked = option.Action != ActionKind.Evidence && !CanDecide;
+                <label class="case-action-option @(selected == option.Action ? "selected" : "")">
+                    <input type="radio" class="form-check-input" name="case-admin-action" value="@option.Action" checked="@(selected == option.Action)" disabled="@locked" @onchange="() => Select(option.Action)" />
+                    <span><strong>@option.Title</strong><small>@option.Hint</small></span>
+                </label>
+            }
+        </fieldset>
+        @if (!CanDecide) { <p class="case-scope mt-2">Có thể ra quyết định sau khi hết hạn bổ sung chứng cứ.</p> }
+
+        <form class="case-action-form" @onsubmit="Review" @onsubmit:preventDefault novalidate>
+            <fieldset disabled="@busy">
+                <label for="admin-decision-reason" class="form-label">@(selected == ActionKind.Evidence ? "Lý do yêu cầu bổ sung" : "Lý do quyết định")</label>
+                <textarea id="admin-decision-reason" rows="3" maxlength="1000" class="form-control" placeholder="Ghi rõ căn cứ để các bên có thể đối chiếu" required
+                          aria-invalid="@Aria(ReasonError)" aria-describedby="admin-decision-reason-error" @bind="reason" @bind:event="oninput"></textarea>
+                <div id="admin-decision-reason-error" class="case-field-error">@ReasonError</div>
+
+                @if (selected == ActionKind.Evidence)
+                {
+                    <label for="admin-evidence-days" class="form-label mt-3">Thời hạn bổ sung (ngày)</label>
+                    <input id="admin-evidence-days" type="text" inputmode="numeric" class="form-control case-days" maxlength="3"
+                           aria-invalid="@Aria(DayError)" aria-describedby="admin-evidence-days-hint" @bind="days" @bind:event="oninput" />
+                    <div id="admin-evidence-days-hint" class="@(DayError is null ? "form-text" : "case-field-error")">@(DayError ?? "Từ 1 đến 30 ngày kể từ khi gửi yêu cầu.")</div>
+                }
+                else if (selected == ActionKind.Resume)
+                {
+                    <p class="case-callout mt-3">Khi Payment xác nhận, hợp đồng tiếp tục. Ký quỹ và tiền cọc vẫn được giữ theo điều khoản hợp đồng.</p>
+                    @if (EligibleMilestones.Any())
+                    {
+                        <label for="admin-resume-milestone" class="form-label">Nghiệm thu và giải ngân kèm theo</label>
+                        <select id="admin-resume-milestone" class="form-select" @bind="resumeMilestone">
+                            <option value="">Tiếp tục hợp đồng, chưa giải ngân</option>
+                            @foreach (var milestone in EligibleMilestones) { <option value="@milestone.Id">@Title(milestone) · @Ui.Vnd(milestone.Amount)</option> }
+                        </select>
+                    }
+                    @if (ResumePlan is { } resume && Funds is not null && CanEstimate)
+                    {
+                        var line = resume.Milestones[0];
+                        var fee = ContractMoney.Fee(line.Payout, Case.FeeRate);
+                        <p class="case-callout mt-2">Giải ngân trước phí @Ui.Vnd(line.Payout) · Phí @Ui.Vnd(fee) · Freelancer dự kiến nhận @Ui.Vnd(line.Payout - fee).</p>
+                    }
+                }
+                else
+                {
+                    @if (Funds is null)
+                    {
+                        <p class="case-callout mt-3">Cần tải được số liệu Payment để lập phương án quyết toán.</p>
+                    }
+                    else if (!Funds.OnHold || Funds.Closed)
+                    {
+                        <p class="case-callout mt-3">Payment chưa xác nhận giữ tiền cho hồ sơ hoặc hợp đồng đã quyết toán. Hãy làm mới trạng thái.</p>
+                    }
+                    else
+                    {
+                        <div class="case-allocation mt-3">
+                            <h3>Phân bổ tiền đang giữ</h3>
+                            @foreach (var fund in HeldEscrows)
+                            {
+                                var field = $"admin-payout-{fund.TargetId:D}";
+                                var milestone = Case.Milestones.FirstOrDefault(x => x.Id == fund.TargetId);
+                                var limit = Limit(fund, milestone);
+                                var fieldError = PayoutError(fund, milestone);
+                                <div>
+                                    <label for="@field" class="form-label">Giải ngân @(milestone is null ? "milestone" : Title(milestone)) trước phí</label>
+                                    <input id="@field" type="text" inputmode="numeric" class="form-control" maxlength="21" value="@PayoutText(fund, milestone)"
+                                           readonly="@(milestone?.Status == "Approved")" aria-invalid="@Aria(fieldError)" aria-describedby="@(field + "-hint")"
+                                           @oninput="e => UpdatePayout(fund.TargetId, e.Value?.ToString())" />
+                                    <div id="@(field + "-hint")" class="@(fieldError is null ? "form-text" : "case-field-error")">@(fieldError ?? (milestone?.Status == "Approved" ? "Milestone đã nghiệm thu, bắt buộc giải ngân đủ giá trị." : $"Tối đa {Ui.Vnd(limit)}."))</div>
+                                </div>
+                            }
+                            @if (DepositLimit > 0)
+                            {
+                                <div>
+                                    <label for="admin-deposit-to-employer" class="form-label">Cọc chuyển cho nhà tuyển dụng</label>
+                                    <input id="admin-deposit-to-employer" type="text" inputmode="numeric" class="form-control" maxlength="21"
+                                           aria-invalid="@Aria(DepositError)" aria-describedby="admin-deposit-hint" @bind="deposit" @bind:event="oninput" />
+                                    <div id="admin-deposit-hint" class="@(DepositError is null ? "form-text" : "case-field-error")">@(DepositError ?? $"Tối đa {Ui.Vnd(DepositLimit)}.")</div>
+                                </div>
+                            }
+                            @if (HeldEscrows.Length == 0 && DepositLimit == 0) { <p class="case-scope mb-0">Không còn khoản tiền nào đang giữ.</p> }
+                        </div>
+                        @if (SettlementError is { } settlementError) { <p role="alert" class="case-field-error mt-2">@settlementError</p> }
+                        @if (Settlement is not null && CanEstimate)
+                        {
+                            <div class="case-preview mt-3" aria-label="Dự kiến quyết toán"><h3>Dự kiến quyết toán</h3><SettlementBreakdown Model="@Preview(Funds, Settlement, Case.FeeRate)" /></div>
+                        }
+                        else if (!CanEstimate) { <p class="case-field-error mt-2">Thiếu tỷ lệ phí đã ký. Hãy làm mới hồ sơ trước khi xác nhận quyết toán.</p> }
+                    }
+                }
+                <div class="case-form-actions">
+                    <button type="submit" class="btn @(selected == ActionKind.Settle ? "btn-danger" : "btn-primary")" disabled="@(busy || !Valid)">@SubmitLabel</button>
+                </div>
+            </fieldset>
+        </form>
+    </div>
+    <dialog class="case-dialog" @ref="dialog" aria-labelledby="admin-dialog-title" aria-describedby="admin-dialog-note">
+        @if (pending is { } choice)
+        {
+            <div class="case-dialog-header"><span class="case-section-icon"><i class="bi bi-shield-exclamation" aria-hidden="true"></i></span><div><h3 id="admin-dialog-title">@choice.Title</h3><p class="case-user-text mb-0">@Case.Title</p></div></div>
+            <div class="case-dialog-body">
+                <p class="case-user-text"><strong>Lý do:</strong> @choice.Reason</p>
+                @if (choice.Breakdown is { } breakdown) { <SettlementBreakdown Model="breakdown" /> }
+                else if (choice.Kind == ActionKind.Evidence) { <p>Thời hạn bổ sung: <strong>@choice.Days ngày</strong>.</p> }
+                else if (choice.Plan is { Milestones.Count: > 0 } plan)
+                {
+                    var gross = plan.Milestones[0].Payout;
+                    var fee = ContractMoney.Fee(gross, Case.FeeRate);
+                    <p>Giải ngân trước phí @Ui.Vnd(gross), phí @Ui.Vnd(fee), Freelancer dự kiến nhận @Ui.Vnd(gross - fee). Các khoản khác giữ theo hợp đồng.</p>
+                }
+                else { <p>Quyết định này không giải ngân hay hoàn tiền. Các khoản vẫn được giữ theo hợp đồng sau khi gỡ trạng thái tranh chấp.</p> }
+                <p id="admin-dialog-note" class="case-callout mb-0">@(choice.Kind == ActionKind.Settle ? "Sau khi Payment quyết toán, quyết định tài chính có thể không hoàn tác được." : "Kiểm tra nội dung trước khi gửi. Kết quả cập nhật tại hồ sơ này.")</p>
+            </div>
+            <div class="case-dialog-actions">
+                <button type="button" class="btn btn-outline-secondary" @onclick="CloseReview">Quay lại</button>
+                <button type="button" class="btn @(choice.Kind == ActionKind.Settle ? "btn-danger" : "btn-primary")" disabled="@busy" @onclick="Confirm">Xác nhận quyết định</button>
+            </div>
+        }
+    </dialog>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public ContractCaseVm Case { get; set; } = default!;
+    [Parameter] public ContractFundSummary? Funds { get; set; }
+    [Parameter] public EventCallback<ContractCaseVm> OnSaved { get; set; }
+
+    private enum ActionKind { Evidence, Resume, Settle }
+    private static readonly (ActionKind Action, string Title, string Hint)[] Options =
+    [
+        (ActionKind.Evidence, "Yêu cầu bổ sung chứng cứ", "Ấn định thời hạn để các bên gửi thêm thông tin."),
+        (ActionKind.Resume, "Cho phép tiếp tục hợp đồng", "Gỡ trạng thái giữ do tranh chấp sau khi Payment xác nhận."),
+        (ActionKind.Settle, "Chấm dứt và quyết toán", "Lập phương án giải ngân và hoàn các khoản còn giữ.")
+    ];
+
+    private ActionKind selected;
+    private readonly Dictionary<Guid, string> payouts = [];
+    private string reason = "", days = "7", deposit = "0";
+    private Guid? resumeMilestone;
+    private string? error;
+    private bool busy, showDialog;
+    private ElementReference dialog;
+    private IJSObjectReference? dialogModule;
+    private Decision? pending;
+
+    private sealed record Decision(ActionKind Kind, string Title, string Reason, int Days, SettlementPlan? Plan, SettlementPreview? Breakdown);
+    private bool CanDecide => AllowsDecision(Case, DateTimeOffset.UtcNow);
+    private bool CanEstimate => ContractMoney.ValidFee(Case.FeeRate);
+    private string? ReasonError => string.IsNullOrWhiteSpace(reason) ? "Vui lòng nhập lý do." : reason.Trim().Length > 1000 ? "Lý do tối đa 1.000 ký tự." : null;
+    private string? DayError => ParseDays() is >= 1 and <= 30 ? null : "Nhập số ngày nguyên từ 1 đến 30.";
+    private FundItem[] HeldEscrows => Funds?.Funds.Where(x => x.Kind == FundKind.Escrow && x.Remaining > 0).ToArray() ?? [];
+    private decimal DepositLimit => Math.Min(Case.DepositAmount, Funds?.Funds.FirstOrDefault(x => x.Kind == FundKind.Deposit)?.Remaining ?? 0);
+    private string? DepositError => TryWholeAmount(deposit, DepositLimit, out _) ? null : $"Nhập số nguyên từ 0 đến {Ui.Vnd(DepositLimit)}.";
+    private bool HasFundHold => Funds is { OnHold: true, Closed: false };
+    private IEnumerable<MilestoneVm> EligibleMilestones => !HasFundHold || !CanEstimate || DepositLimit <= 0 ? [] : Case.Milestones.Where(m =>
+        m.Status == "Submitted" && HeldEscrows.Any(f => f.TargetId == m.Id && f.Amount == m.Amount && f.Remaining == m.Amount));
+    private SettlementPlan? ResumePlan => EligibleMilestones.FirstOrDefault(x => x.Id == resumeMilestone) is { } selectedMilestone
+        ? new([new(selectedMilestone.Id, selectedMilestone.Amount)], 0) : null;
+    private string SubmitLabel => selected switch
+    {
+        ActionKind.Evidence => "Gửi yêu cầu bổ sung",
+        ActionKind.Resume => "Xác nhận tiếp tục hợp đồng",
+        _ => "Xem trước và xác nhận quyết toán"
+    };
+
+    private bool Valid => ReasonError is null && (selected switch
+    {
+        ActionKind.Evidence => DayError is null,
+        ActionKind.Resume => CanDecide && (resumeMilestone is null || ResumePlan is not null),
+        _ => CanDecide && CanEstimate && Settlement is not null
+    });
+
+    private string? SettlementError => Case.Milestones.Any(m => m.Status == "Approved" &&
+        !HeldEscrows.Any(f => f.TargetId == m.Id && f.Remaining >= m.Amount))
+        ? "Một milestone đã nghiệm thu chưa có đủ ký quỹ để phân bổ theo phương án bắt buộc."
+        : null;
+
+    private SettlementPlan? Settlement
+    {
+        get
+        {
+            if (!HasFundHold || SettlementError is not null || !TryWholeAmount(deposit, DepositLimit, out var forfeit)) return null;
+            var lines = new List<MilestoneAllocation>();
+            foreach (var fund in HeldEscrows)
+            {
+                var milestone = Case.Milestones.FirstOrDefault(x => x.Id == fund.TargetId);
+                if (milestone is null || !TryWholeAmount(PayoutText(fund, milestone), Limit(fund, milestone), out var value)) return null;
+                lines.Add(new(fund.TargetId, value));
+            }
+            return new(lines, forfeit);
+        }
+    }
+
+    private static string Title(MilestoneVm m) => string.IsNullOrWhiteSpace(m.Title) ? "Milestone chưa có tên" : m.Title;
+    private static decimal Limit(FundItem fund, MilestoneVm? milestone) => Math.Min(fund.Remaining, milestone?.Amount ?? 0);
+    private static string? Aria(string? message) => message is null ? null : "true";
+    private int ParseDays() => int.TryParse(days, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var value) ? value : 0;
+    private string PayoutText(FundItem fund, MilestoneVm? milestone) => milestone?.Status == "Approved"
+        ? milestone.Amount.ToString("0", System.Globalization.CultureInfo.InvariantCulture) : payouts.GetValueOrDefault(fund.TargetId, "0");
+    private string? PayoutError(FundItem fund, MilestoneVm? milestone) => milestone is null ? "Khoản ký quỹ chưa khớp milestone."
+        : TryWholeAmount(PayoutText(fund, milestone), Limit(fund, milestone), out _) ? null : $"Nhập số nguyên từ 0 đến {Ui.Vnd(Limit(fund, milestone))}.";
+    private void UpdatePayout(Guid id, string? amount) => payouts[id] = amount ?? "";
+
+    private void Select(ActionKind action)
+    {
+        selected = action;
+        error = null;
+    }
+
+    private void Review()
+    {
+        if (busy || !Valid || !AllowsReview(Case)) return;
+        var plan = selected == ActionKind.Settle ? Settlement : selected == ActionKind.Resume ? ResumePlan : null;
+        var title = selected switch
+        {
+            ActionKind.Evidence => "Xác nhận yêu cầu bổ sung chứng cứ",
+            ActionKind.Resume => "Xác nhận tiếp tục hợp đồng",
+            _ => "Chấm dứt hợp đồng và quyết toán?"
+        };
+        pending = new(selected, title, reason.Trim(), ParseDays(), plan,
+            selected == ActionKind.Settle && plan is not null && Funds is not null ? Preview(Funds, plan, Case.FeeRate) : null);
+        showDialog = true;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!showDialog) return;
+        showDialog = false;
+        try
+        {
+            dialogModule ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/dispute-dialog.js");
+            await dialogModule.InvokeVoidAsync("show", dialog);
+        }
+        catch (JSException) { pending = null; error = "Không mở được hộp xác nhận. Vui lòng thử lại."; StateHasChanged(); }
+    }
+
+    private async Task CloseReview()
+    {
+        pending = null;
+        if (dialogModule is not null) await dialogModule.InvokeVoidAsync("close", dialog);
+    }
+
+    private async Task Confirm()
+    {
+        if (busy || pending is not { } choice || !AllowsReview(Case) || choice.Kind != ActionKind.Evidence && !CanDecide) return;
+        busy = true;
+        error = null;
+        try
+        {
+            await CloseReview();
+            var updated = choice.Kind == ActionKind.Evidence
+                ? await Api.UpdateCaseAsync(Case.Id, "request-evidence", new { choice.Reason, choice.Days })
+                : await Api.UpdateCaseAsync(Case.Id, "decision", new { Continue = choice.Kind == ActionKind.Resume, choice.Reason, choice.Plan });
+            reason = "";
+            await OnSaved.InvokeAsync(updated);
+        }
+        catch (Exception ex) { error = ContractApiService.Error(ex); }
+        finally { busy = false; }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (dialogModule is not null) await dialogModule.DisposeAsync();
+    }
+}

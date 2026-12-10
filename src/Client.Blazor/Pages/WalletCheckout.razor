@@ -15,12 +15,19 @@ else if (payment is not null)
         @if (payment.Status == TopUpStatus.Pending)
         {
             <p role="status">@Ui.TopUpStatusLabel(payment.Status)</p>
-            <div class="d-flex flex-wrap gap-2">
-                <button class="btn btn-primary" disabled="@saving" @onclick="() => Complete(true)">
-                    @(saving ? "Đang xử lý..." : "Xác nhận thanh toán")
-                </button>
-                <button class="btn btn-outline-danger" disabled="@saving" @onclick="() => Complete(false)">Hủy thanh toán</button>
-            </div>
+            @if (wallet?.CanTopUp == true)
+            {
+                <div class="d-flex flex-wrap gap-2">
+                    <button class="btn btn-primary" disabled="@saving" @onclick="() => Complete(true)">
+                        @(saving ? "Đang xử lý..." : "Xác nhận thanh toán")
+                    </button>
+                    <button class="btn btn-outline-danger" disabled="@saving" @onclick="() => Complete(false)">Hủy thanh toán</button>
+                </div>
+            }
+            else if (wallet is not null)
+            {
+                <p class="text-muted mb-0">@(wallet.TopUpUnavailableReason ?? "Tài khoản này hiện chưa thể nạp tiền mô phỏng.")</p>
+            }
         }
         else if (payment.Status == TopUpStatus.Success)
         {
@@ -41,27 +48,35 @@ else if (payment is not null)
 @code {
     [Parameter] public Guid Id { get; set; }
     private WalletTopUpItem? payment;
+    private WalletItem? wallet;
     private bool loading, saving;
     private string? error;
 
     protected override Task OnParametersSetAsync()
     {
         payment = null;
+        wallet = null;
         return Load();
     }
 
     private async Task Load()
     {
+        if (loading || saving) return;
         loading = true;
         error = null;
-        try { payment = await Api.GetTopUpAsync(Id); }
+        wallet = null;
+        try
+        {
+            payment = await Api.GetTopUpAsync(Id);
+            if (payment.Status == TopUpStatus.Pending) wallet = await Api.GetWalletAsync();
+        }
         catch (Exception ex) { error = WalletApiService.Error(ex); }
         finally { loading = false; }
     }
 
     private async Task Complete(bool success)
     {
-        if (saving) return;
+        if (saving || loading || payment?.Status != TopUpStatus.Pending || wallet?.CanTopUp != true) return;
         saving = true;
         error = null;
         try { payment = await Api.CompleteMockAsync(Id, success); }

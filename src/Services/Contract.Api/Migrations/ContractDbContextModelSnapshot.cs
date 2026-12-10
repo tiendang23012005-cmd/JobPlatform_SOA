@@ -52,10 +52,115 @@ namespace Contract.Api.Migrations
                     b.ToTable("AcceptedApplications");
                 });
 
+            modelBuilder.Entity("Contract.Api.Data.ContractCase", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid?>("AcceptedBy")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Category")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<Guid>("ContractId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTimeOffset?>("EvidenceDueAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<bool>("IsOpen")
+                        .HasColumnType("bit");
+
+                    b.Property<int>("Kind")
+                        .HasColumnType("int");
+
+                    b.Property<Guid?>("MilestoneId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("OpenedBy")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("PaymentError")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<Guid?>("PendingCommandId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("Phase")
+                        .HasColumnType("int");
+
+                    b.Property<string>("PlanJson")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<Guid?>("ProposedBy")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<int>("Version")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ContractId")
+                        .IsUnique()
+                        .HasFilter("[IsOpen] = 1");
+
+                    b.ToTable("Cases");
+                });
+
+            modelBuilder.Entity("Contract.Api.Data.ContractCaseEntry", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Action")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<Guid?>("ActorId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("CaseId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("EvidenceUrl")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("PlanJson")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<int>("Version")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CaseId");
+
+                    b.ToTable("ContractCaseEntry");
+                });
+
             modelBuilder.Entity("Contract.Api.Data.ContractEntity", b =>
                 {
                     b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
                     b.Property<string>("AcceptanceCriteria")
@@ -111,6 +216,9 @@ namespace Contract.Api.Migrations
                     b.Property<DateTime?>("LastProgressAt")
                         .HasColumnType("datetime2");
 
+                    b.Property<bool>("PaymentDepositConfirmed")
+                        .HasColumnType("bit");
+
                     b.Property<int>("ProgressIntervalDays")
                         .HasColumnType("int");
 
@@ -146,10 +254,20 @@ namespace Contract.Api.Migrations
                     b.ToTable("Contracts", (string)null);
                 });
 
+            modelBuilder.Entity("Contract.Api.Data.ContractFinancialReceipt", b =>
+                {
+                    b.Property<Guid>("EventId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("EventId");
+
+                    b.ToTable("FinancialReceipts");
+                });
+
             modelBuilder.Entity("Contract.Api.Data.ContractVersion", b =>
                 {
                     b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
                     b.Property<Guid>("ContractId")
@@ -185,7 +303,6 @@ namespace Contract.Api.Migrations
             modelBuilder.Entity("Contract.Api.Data.Milestone", b =>
                 {
                     b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
                     b.Property<decimal>("Amount")
@@ -206,6 +323,9 @@ namespace Contract.Api.Migrations
 
                     b.Property<int>("Order")
                         .HasColumnType("int");
+
+                    b.Property<bool>("PaymentEscrowConfirmed")
+                        .HasColumnType("bit");
 
                     b.Property<int>("ProgressPercent")
                         .HasColumnType("int");
@@ -233,7 +353,6 @@ namespace Contract.Api.Migrations
             modelBuilder.Entity("Contract.Api.Data.ProgressUpdate", b =>
                 {
                     b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
                     b.Property<DateTime>("CreatedAt")
@@ -259,7 +378,6 @@ namespace Contract.Api.Migrations
             modelBuilder.Entity("Contract.Api.Data.Submission", b =>
                 {
                     b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
                     b.Property<string>("ArtifactUrl")
@@ -317,6 +435,26 @@ namespace Contract.Api.Migrations
                     b.ToTable("OutboxMessages");
                 });
 
+            modelBuilder.Entity("Contract.Api.Data.ContractCase", b =>
+                {
+                    b.HasOne("Contract.Api.Data.ContractEntity", "Contract")
+                        .WithMany()
+                        .HasForeignKey("ContractId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Contract");
+                });
+
+            modelBuilder.Entity("Contract.Api.Data.ContractCaseEntry", b =>
+                {
+                    b.HasOne("Contract.Api.Data.ContractCase", null)
+                        .WithMany("Entries")
+                        .HasForeignKey("CaseId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Contract.Api.Data.ContractVersion", b =>
                 {
                     b.HasOne("Contract.Api.Data.ContractEntity", null)
@@ -353,6 +491,11 @@ namespace Contract.Api.Migrations
                         .HasForeignKey("MilestoneId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("Contract.Api.Data.ContractCase", b =>
+                {
+                    b.Navigation("Entries");
                 });
 
             modelBuilder.Entity("Contract.Api.Data.ContractEntity", b =>

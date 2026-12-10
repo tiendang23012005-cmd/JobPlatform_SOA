@@ -19,7 +19,7 @@ public class JobApprovedConsumer(
     protected override Task HandleAsync(
         JobApprovedEvent evt, IServiceProvider sp, CancellationToken ct)
         => NotificationHelper.SaveAsync(
-            evt.EventId, evt.EmployerId, evt.EventType,
+            evt, evt.EmployerId,
             $"Công việc '{evt.Title}' đã được duyệt.", sp, ct);
 }
 
@@ -36,7 +36,7 @@ public class ApplicationSubmittedConsumer(
     protected override Task HandleAsync(
         ApplicationSubmittedEvent evt, IServiceProvider sp, CancellationToken ct)
         => NotificationHelper.SaveAsync(
-            evt.EventId, evt.EmployerId, evt.EventType,
+            evt, evt.EmployerId,
             $"Có đơn ứng tuyển mới cho công việc '{evt.JobTitle}'.", sp, ct);
 }
 
@@ -54,7 +54,7 @@ public class ApplicationAcceptedConsumer(
         ApplicationAcceptedEvent evt, IServiceProvider sp, CancellationToken ct)
     {
         await NotificationHelper.SaveAsync(
-            evt.EventId, evt.FreelancerId, evt.EventType,
+            evt, evt.FreelancerId,
             $"Đơn ứng tuyển vào '{evt.JobTitle}' đã được chấp nhận.", sp, ct);
     }
 }
@@ -72,7 +72,7 @@ public class ApplicationRejectedConsumer(
     protected override Task HandleAsync(
         ApplicationRejectedEvent evt, IServiceProvider sp, CancellationToken ct)
         => NotificationHelper.SaveAsync(
-            evt.EventId, evt.FreelancerId, evt.EventType,
+            evt, evt.FreelancerId,
             $"Đơn ứng tuyển vào '{evt.JobTitle}' đã bị từ chối. Lý do: {evt.Reason}",
             sp, ct);
 }
@@ -90,40 +90,54 @@ public class WalletTopUpCompletedConsumer(
     protected override Task HandleAsync(
         WalletTopUpCompletedEvent evt, IServiceProvider sp, CancellationToken ct)
         => NotificationHelper.SaveAsync(
-            evt.EventId, evt.UserId, evt.EventType,
-            $"Bạn đã nạp thành công {evt.Amount:N0} vào ví.", sp, ct);
+            evt, evt.UserId,
+            $"Bạn đã nạp thành công {evt.Amount:N0} VNĐ vào ví.", sp, ct, "/soon/vi");
 }
 
 // Hàm dùng chung để lưu thông báo và chống xử lý trùng sự kiện
 internal static class NotificationHelper
 {
-    public static async Task SaveAsync(
-        Guid eventId,
+    public static Task SaveAsync(
+        IntegrationEvent evt,
         Guid userId,
-        string eventType,
         string content,
         IServiceProvider sp,
-        CancellationToken ct)
+        CancellationToken ct, string? link = null) => SaveForAsync(evt, [userId], content, sp, ct, link);
+
+    public static async Task SaveForAsync(IntegrationEvent evt, IEnumerable<Guid> users,
+        string content, IServiceProvider sp, CancellationToken ct, string? link = null, bool sendEmail = false)
     {
         var db = sp.GetRequiredService<NotificationDbContext>();
 
         if (await db.ProcessedEvents.AnyAsync(
-            x => x.EventId == eventId, ct))
+            x => x.EventId == evt.EventId, ct))
             return;
 
-        db.Notifications.Add(new Notification.Api.Data.Notification
-        {
-            UserId = userId,
-            EventType = eventType,
-            Content = content,
-            DeliveryStatus = "Sent"
-        });
+        foreach (var userId in users.Where(id => id != Guid.Empty).Distinct())
+            db.Notifications.Add(new Data.Notification
+            {
+                UserId = userId,
+                EventType = evt.EventType,
+                Content = content,
+                Link = link,
+                EventId = evt.EventId,
+                CorrelationId = evt.CorrelationId,
+                CreatedAt = evt.OccurredAt,
+                DeliveryStatus = "Sent",
+                EmailStatus = sendEmail ? "Pending" : null
+            });
 
         db.ProcessedEvents.Add(new ProcessedEvent
         {
-            EventId = eventId
+            EventId = evt.EventId
         });
 
-        await db.SaveChangesAsync(ct);
+        try { await db.SaveChangesAsync(ct); }
+        catch (DbUpdateException)
+        {
+            // Khóa chính Inbox là điểm phân xử khi hai consumer nhận cùng một EventId.
+            db.ChangeTracker.Clear();
+            if (!await db.ProcessedEvents.AnyAsync(x => x.EventId == evt.EventId, ct)) throw;
+        }
     }
 }

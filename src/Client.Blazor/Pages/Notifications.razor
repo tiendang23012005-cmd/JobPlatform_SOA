@@ -1,47 +1,118 @@
 @page "/notifications"
 @attribute [Authorize]
 @inject HttpClient Http
+@inject NavigationManager Nav
+@inject NotificationChanges Changes
 
 <PageTitle>Thông báo · JobPlatform</PageTitle>
 <div class="jp-page-head"><h1>Thông báo</h1><p>Các cập nhật mới nhất dành cho bạn.</p></div>
 
 <div class="card" style="max-width:860px"><div class="card-body py-2">
-@if (error is not null) { <div class="alert alert-danger my-3">@error</div> }
-else if (items is null) { <p class="text-muted my-3">Đang tải...</p> }
-else if (items.Count == 0) { <div class="jp-empty"><i class="bi bi-bell-slash"></i>Bạn chưa có thông báo nào.</div> }
-else
-{
-    @foreach (var n in items)
+    @if (error is not null)
     {
-        <div class="jp-note @(n.IsRead ? "" : "unread")">
-            <div class="ico"><i class="bi bi-envelope-check"></i></div>
-            <div class="flex-grow-1"><div class="@(n.IsRead ? "" : "fw-semibold")">@n.Content</div><small>@Ui.TimeAgo(n.CreatedAt)</small></div>
-            @if (!n.IsRead)
-            {
-                <button class="btn btn-light-blue btn-sm align-self-center" @onclick="() => MarkRead(n)">Đã đọc</button>
-            }
+        <div class="alert alert-danger my-3" role="alert">@error
+            <button class="btn btn-outline-danger btn-sm ms-2" disabled="@busy" @onclick="() => Load(requestedPage)">Thử lại</button>
         </div>
     }
-}
+    @if (loading)
+    {
+        <p class="text-muted my-3" role="status">Đang tải...</p>
+    }
+    else if (result is { Items.Count: 0 })
+    {
+        <div class="jp-empty"><i class="bi bi-bell-slash"></i>Bạn chưa có thông báo nào.</div>
+    }
+    else if (result is not null)
+    {
+        <div class="d-flex justify-content-end my-2">
+            <button class="btn btn-light-blue btn-sm" disabled="@busy" @onclick="MarkAll">Đánh dấu tất cả đã đọc</button>
+        </div>
+        @foreach (var n in result.Items)
+        {
+            <div class="jp-note @(n.IsRead ? "" : "unread")" @key="n.Id">
+                <div class="ico"><i class="bi bi-envelope-check"></i></div>
+                <div class="flex-grow-1">
+                    @if (SafeLink(n.Link))
+                    {
+                        <a href="@n.Link" @onclick:preventDefault @onclick="() => Open(n)" class="@(n.IsRead ? "" : "fw-semibold")">@n.Content</a>
+                    }
+                    else { <div class="@(n.IsRead ? "" : "fw-semibold")">@n.Content</div> }
+                    <div><small>@Ui.TimeAgo(n.CreatedAt)</small></div>
+                </div>
+                <button class="btn btn-light-blue btn-sm align-self-center" disabled="@busy" @onclick="() => Toggle(n)">
+                    @(n.IsRead ? "Đánh dấu chưa đọc" : "Đánh dấu đã đọc")
+                </button>
+            </div>
+        }
+        @if (result.Page > 1 || result.TotalCount > result.PageSize)
+        {
+            <nav class="d-flex gap-2 align-items-center my-3" aria-label="Phân trang thông báo">
+                <button class="btn btn-light-blue btn-sm" disabled="@(busy || result.Page <= 1)" @onclick="() => Load(result.Page - 1)">Trang trước</button>
+                <span>Trang @result.Page / @LastPage</span>
+                <button class="btn btn-light-blue btn-sm" disabled="@(busy || result.Page >= LastPage)" @onclick="() => Load(result.Page + 1)">Trang sau</button>
+            </nav>
+        }
+    }
 </div></div>
 
 @code {
-    private List<NotificationItem>? items;
+    private NotificationPage? result;
     private string? error;
+    private bool loading, updating;
+    private bool busy => loading || updating;
+    private int requestedPage = 1;
+    private int LastPage => (int)Math.Ceiling((double)result!.TotalCount / result.PageSize);
 
-    protected override async Task OnInitializedAsync()
-    {
-        try { items = await Http.GetFromJsonAsync<List<NotificationItem>>("api/v1/notifications") ?? new(); }
-        catch (Exception ex) { error = "Không tải được thông báo: " + ex.Message; }
-    }
+    protected override Task OnInitializedAsync() => Load(1);
 
-    private async Task MarkRead(NotificationItem n)
+    private async Task Load(int page)
     {
-        var res = await Http.PutAsync($"api/v1/notifications/{n.Id}/read", null);
-        if (res.IsSuccessStatusCode && items is not null)
+        if (loading) return;
+        requestedPage = page;
+        loading = true;
+        error = null;
+        try
         {
-            var i = items.IndexOf(n);
-            if (i >= 0) items[i] = n with { IsRead = true };
+            result = await Http.GetFromJsonAsync<NotificationPage>($"api/v1/notifications/page?page={page}")
+                ?? throw new System.Text.Json.JsonException();
         }
+        catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException or OperationCanceledException)
+        {
+            result = null;
+            error = "Không tải được thông báo. Vui lòng thử lại.";
+        }
+        finally { loading = false; }
     }
+
+    private Task Toggle(NotificationItem n) => Update($"{n.Id}/{(n.IsRead ? "unread" : "read")}");
+    private Task MarkAll() => Update("read-all");
+
+    private async Task<bool> Update(string action)
+    {
+        if (busy) return false;
+        updating = true;
+        error = null;
+        try
+        {
+            using var response = await Http.PutAsync($"api/v1/notifications/{action}", null);
+            response.EnsureSuccessStatusCode();
+            Changes.Notify();
+            await Load(requestedPage);
+            return true;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
+        {
+            error = "Không cập nhật được trạng thái thông báo. Vui lòng thử lại.";
+            return false;
+        }
+        finally { updating = false; }
+    }
+
+    private async Task Open(NotificationItem n)
+    {
+        if (!busy && SafeLink(n.Link) && (n.IsRead || await Update($"{n.Id}/read"))) Nav.NavigateTo(n.Link!);
+    }
+
+    private static bool SafeLink(string? link) => link == "/soon/vi" || link is not null &&
+        (link.StartsWith("/hop-dong/", StringComparison.Ordinal) || link.StartsWith("/tranh-chap/", StringComparison.Ordinal));
 }

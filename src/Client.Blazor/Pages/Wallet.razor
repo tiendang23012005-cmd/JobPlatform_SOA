@@ -19,6 +19,11 @@ else if (wallet is not null)
             <p class="h3 text-primary fw-bold text-break mb-4">@Ui.Vnd(wallet.Balance)</p>
             <h2 class="h6 text-muted">Số dư đang khóa</h2>
             <p class="h5 text-break mb-0">@Ui.Vnd(wallet.LockedBalance)</p>
+            @if (wallet.EscrowLocked is decimal escrow && wallet.DepositLocked is decimal deposit)
+            {
+                <p class="small text-muted mb-0 mt-2">Ký quỹ milestone: @Ui.Vnd(escrow)</p>
+                <p class="small text-muted mb-0">Đặt cọc hợp đồng: @Ui.Vnd(deposit)</p>
+            }
         </div></section></div>
         <div class="col-md-6"><section class="card h-100"><div class="card-body">
             <h2 class="h5">Nạp tiền mô phỏng</h2>
@@ -35,11 +40,7 @@ else if (wallet is not null)
                     <button class="btn btn-light-blue" @onclick="NewRequest">Nạp thêm</button>
                 }
             }
-            else if (!wallet.CanTopUp)
-            {
-                <p class="text-muted mb-0">Nạp tiền mô phỏng chưa được bật trên môi trường này.</p>
-            }
-            else if (draft is not null)
+            else if (wallet.CanTopUp && draft is not null)
             {
                 <p>Yêu cầu <strong>@Ui.Vnd(draft.Amount)</strong> đang chờ xác nhận.</p>
                 @if (draft.PaymentId is null)
@@ -51,7 +52,7 @@ else if (wallet is not null)
                     <button class="btn btn-light-blue" @onclick="LoadWallet">Tải lại trạng thái</button>
                 }
             }
-            else if (confirming)
+            else if (wallet.CanTopUp && confirming)
             {
                 <p>Xác nhận nạp <strong>@Ui.Vnd(form.Amount)</strong> qua cổng mô phỏng?</p>
                 <div class="d-flex flex-wrap gap-2">
@@ -59,7 +60,7 @@ else if (wallet is not null)
                     <button class="btn btn-light-blue" disabled="@saving" @onclick="() => confirming = false">Quay lại</button>
                 </div>
             }
-            else
+            else if (wallet.CanTopUp)
             {
                 <EditForm Model="form" OnValidSubmit="Review">
                     <DataAnnotationsValidator />
@@ -71,6 +72,10 @@ else if (wallet is not null)
                     <ValidationMessage For="() => form.Amount" />
                     <button class="btn btn-primary mt-3">Tiếp tục</button>
                 </EditForm>
+            }
+            @if (!wallet.CanTopUp)
+            {
+                <p class="text-muted mb-0">@(wallet.TopUpUnavailableReason ?? "Tài khoản này hiện chưa thể nạp tiền mô phỏng.")</p>
             }
         </div></section></div>
     </div>
@@ -96,7 +101,7 @@ else
                     {
                         <tr @key="entry.Id">
                             <td class="small text-break">@entry.Id</td>
-                            <td>@(entry.Type == "TopUp" ? "Nạp tiền" : entry.Type)</td>
+                            <td>@Ui.WalletTransactionLabel(entry.Type)</td>
                             <td class="text-nowrap">@Ui.Vnd(entry.Amount)</td>
                             <td class="text-nowrap">@entry.CreatedAt.ToLocalTime().ToString("dd/MM/yyyy HH:mm")</td>
                             <td><span class="jp-chip">@Ui.TopUpStatusLabel(entry.Status)</span></td>
@@ -139,6 +144,7 @@ else
 
     private async Task LoadWallet()
     {
+        if (loading) return;
         loading = true;
         error = null;
         try
@@ -146,7 +152,7 @@ else
             wallet = await Api.GetWalletAsync();
             var value = await Js.InvokeAsync<string?>("sessionStorage.getItem", DraftKey);
             draft = value is null ? null : JsonSerializer.Deserialize<TopUpDraft>(value);
-            if (draft?.PaymentId is Guid id) payment = await Api.GetTopUpAsync(id);
+            payment = draft?.PaymentId is Guid id ? await Api.GetTopUpAsync(id) : null;
         }
         catch (Exception ex) { error = WalletApiService.Error(ex); }
         finally { loading = false; }
@@ -170,7 +176,7 @@ else
 
     private async Task StartTopUp()
     {
-        if (saving) return;
+        if (saving || wallet?.CanTopUp != true) return;
         saving = true;
         confirming = false;
         error = null;

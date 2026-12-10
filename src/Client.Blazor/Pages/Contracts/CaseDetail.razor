@@ -1,0 +1,159 @@
+@page "/tranh-chap/{Id:guid}"
+@attribute [Authorize(Roles = "Admin,Employer,Freelancer")]
+@inject ContractApiService Api
+@inject AuthenticationStateProvider Auth
+@using System.Text.Json
+@using Shared.Contracts.Payments
+
+@if (isAdmin == true)
+{
+    <AdminCaseDetail Id="Id" @key="Id" />
+}
+else if (isAdmin == false)
+{
+<PageTitle>Chi tiết hồ sơ · JobPlatform</PageTitle>
+<a class="btn btn-outline-secondary mb-3" href="tranh-chap">Danh sách hồ sơ</a>
+@if (error is not null) { <div class="alert alert-danger" role="alert">@error</div> }
+@if (item is null && error is null) { <p>Đang tải hồ sơ…</p> }
+@if (item is not null)
+{
+    <h2 class="fw-bold">@item.Title</h2>
+    <p>@item.Category · <span class="badge bg-secondary">@ContractCaseVm.PhaseText(item.Phase)</span></p>
+    <p><b>Lý do:</b> @item.Reason</p>
+    <p>@item.Description</p>
+    @if (item.EvidenceDueAt is { } due) { <p>Hạn bổ sung chứng cứ: @due.ToLocalTime().ToString("dd/MM/yyyy HH:mm")</p> }
+    @if (item.PaymentError is not null) { <div class="alert alert-warning">@item.PaymentError</div> }
+    <button class="btn btn-outline-secondary mb-3" @onclick="Reload" disabled="@busy">Làm mới trạng thái</button>
+    @if (item.SignedTerms is not null)
+    {
+        <details class="mb-3"><summary>Điều khoản đã ký</summary><pre class="text-wrap">@item.SignedTerms</pre></details>
+    }
+    <div class="card mb-3"><div class="card-body">
+        <h5>Milestone và tiền đang giữ</h5>
+        @if (funds is not null)
+        {
+            @if (funds.OnHold) { <p>Các khoản của hợp đồng đang bị giữ.</p> }
+            @if (funds.Funds.SingleOrDefault(x => x.Kind == FundKind.Deposit) is { } deposit)
+            { <p>Cọc còn giữ @deposit.Remaining.ToString("N0") VNĐ trên @deposit.Amount.ToString("N0") VNĐ.</p> }
+        }
+        @foreach (var milestone in item.Milestones)
+        {
+            <details class="mb-2" open="@(item.MilestoneId == milestone.Id)">
+                <summary>@milestone.Title · @ContractApiService.StatusText(milestone.Status) · @milestone.Amount.ToString("N0") VNĐ</summary>
+                @if (funds?.Funds.SingleOrDefault(x => x.Kind == FundKind.Escrow && x.TargetId == milestone.Id) is { } escrow)
+                { <p>Ký quỹ còn giữ @escrow.Remaining.ToString("N0") VNĐ.</p> }
+                @foreach (var update in milestone.Updates)
+                { <p>@update.CreatedAt.ToLocalTime().ToString("dd/MM/yyyy HH:mm") · Tiến độ @update.Percent% · @update.Note</p> }
+                @foreach (var submission in milestone.Submissions)
+                {
+                    <p>Bản nộp @submission.Version · @submission.Note
+                        @if (IsWebUrl(submission.ArtifactUrl))
+                        { <a href="@submission.ArtifactUrl" target="_blank" rel="noopener noreferrer">Mở sản phẩm</a> }
+                    </p>
+                }
+            </details>
+        }
+    </div></div>
+    @if (item.PlanJson is not null)
+    {
+        <div class="card mb-3"><div class="card-body">
+            <h5>Phương án phiên bản @item.Version</h5>
+            @if (JsonSerializer.Deserialize<SettlementPlan>(item.PlanJson) is { } current)
+            {
+                @foreach (var line in current.Milestones)
+                { <div>Giải ngân @(item.Milestones.FirstOrDefault(x => x.Id == line.MilestoneId)?.Title): @line.Payout.ToString("N0") VNĐ trước phí.</div> }
+                <div>Chuyển cọc cho nhà tuyển dụng: @current.DepositForfeit.ToString("N0") VNĐ.</div>
+            }
+        </div></div>
+    }
+    @if (item.IsOpen && item.Kind == "Cancellation" && item.Phase == "Proposed")
+    {
+        <section class="card mb-3"><div class="card-body">
+            <label for="case-response">Lý do phản hồi hoặc sửa phương án</label>
+            <textarea id="case-response" maxlength="1000" class="form-control mb-2" @bind="reason"></textarea>
+            @if (item.ProposedBy != me)
+            {
+                <button class="btn btn-success me-2" disabled="@CannotSubmit" @onclick="() => Respond(true)">Đồng ý phiên bản @item.Version</button>
+                <button class="btn btn-outline-danger" disabled="@CannotSubmit" @onclick="() => Respond(false)">Từ chối</button>
+            }
+            <SettlementInputs Funds="funds" Milestones="item.Milestones" @ref="allocation" />
+            <button class="btn btn-outline-primary" disabled="@(CannotSubmit || funds is null)" @onclick="Propose">Gửi phương án mới</button>
+        </div></section>
+    }
+    @if (item.IsOpen && item.Kind == "Dispute" && (item.Phase is "UnderReview" or "AwaitingEvidence"))
+    {
+        <section class="card mb-3"><div class="card-body">
+            <label for="case-action-reason">Mô tả chứng cứ</label>
+            <textarea id="case-action-reason" maxlength="1000" class="form-control mb-2" @bind="reason"></textarea>
+            <label for="evidence-link">Đường dẫn chứng cứ</label>
+            <input id="evidence-link" type="url" class="form-control mb-2" @bind="url" />
+            <button class="btn btn-primary" disabled="@(CannotSubmit || !IsWebUrl(url))" @onclick="SendEvidence">Gửi chứng cứ</button>
+        </div></section>
+    }
+
+    <section class="card"><div class="card-body">
+        <h5>Lịch sử xử lý</h5>
+        @foreach (var entry in item.Entries)
+        {
+            <div class="border-bottom py-2">
+                <b>@entry.Label</b> · @entry.CreatedAt.ToLocalTime().ToString("dd/MM/yyyy HH:mm") · v@(entry.Version)
+                <div>@entry.Reason</div>
+                @if (IsWebUrl(entry.EvidenceUrl))
+                { <a href="@entry.EvidenceUrl" target="_blank" rel="noopener noreferrer">Xem chứng cứ</a> }
+            </div>
+        }
+    </div></section>
+}
+}
+
+@code {
+    [Parameter] public Guid Id { get; set; }
+    Guid me;
+    bool? isAdmin;
+    bool busy;
+    string? error;
+    string reason = "", url = "";
+    ContractCaseVm? item;
+    ContractFundSummary? funds;
+    SettlementInputs? allocation;
+    bool CannotSubmit => busy || string.IsNullOrWhiteSpace(reason);
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var user = (await Auth.GetAuthenticationStateAsync()).User;
+        Guid.TryParse(user.FindFirst("sub")?.Value, out me);
+        isAdmin = user.IsInRole("Admin");
+        if (isAdmin == false) await Reload();
+    }
+
+    async Task Reload()
+    {
+        error = null;
+        try
+        {
+            item = await Api.CaseAsync(Id);
+            funds = await Api.FundsAsync(item.ContractId);
+        }
+        catch (Exception ex) { error = ContractApiService.Error(ex); }
+    }
+
+    async Task Run(string action, object body)
+    {
+        busy = true;
+        error = null;
+        try
+        {
+            item = await Api.UpdateCaseAsync(Id, action, body);
+            reason = url = "";
+            await Reload();
+        }
+        catch (Exception ex) { error = ContractApiService.Error(ex); }
+        finally { busy = false; }
+    }
+
+    Task Respond(bool accept) => Run("respond", new { item!.Version, Accept = accept, Reason = reason.Trim() });
+    Task Propose() => Run("proposal", new { item!.Version, Reason = reason.Trim(), Plan = allocation!.Read() });
+    Task SendEvidence() => Run("evidence", new { Description = reason.Trim(), Url = url.Trim() });
+
+    static bool IsWebUrl(string? value) => Uri.TryCreate(value, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https";
+}

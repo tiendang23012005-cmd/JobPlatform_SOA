@@ -19,13 +19,11 @@ public interface IEmailSender
     Task SendAsync(string to, string subject, string body, CancellationToken ct);
 }
 
-/// <summary>Chế độ phát triển (chưa cấu hình SMTP): ghi nội dung email, gồm mã OTP, vào log.</summary>
-public class LogEmailSender(ILogger<LogEmailSender> log) : IEmailSender
+public class UnconfiguredEmailSender : IEmailSender
 {
     public Task SendAsync(string to, string subject, string body, CancellationToken ct)
     {
-        log.LogWarning("[EMAIL-DEV] Tới: {To} | {Subject} | {Body}", to, subject, body);
-        return Task.CompletedTask;
+        throw new InvalidOperationException("Chưa cấu hình máy chủ SMTP.");
     }
 }
 

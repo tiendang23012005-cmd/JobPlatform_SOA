@@ -23,5 +23,6 @@ builder.Services.AddScoped<AuthService>();
 builder.Services.AddScoped<JobApiService>();
 builder.Services.AddScoped<WalletApiService>();
 builder.Services.AddScoped<ContractApiService>();
+builder.Services.AddScoped<NotificationChanges>();
 
 await builder.Build().RunAsync();

@@ -7,24 +7,31 @@ using Shared.Infrastructure.Outbox;
 
 namespace Payment.Api.Services;
 
-public class WalletService(PaymentDbContext db)
+public class WalletService(PaymentDbContext db, PaymentSimulator simulator)
 {
     public record CallbackResult(WalletTopUpItem? Payment, bool BalanceLimit = false);
 
     private static readonly Expression<Func<TopUpPayment, WalletTopUpItem>> PaymentItem = x =>
         new WalletTopUpItem(x.Id, x.Amount, x.Status, x.CreatedAt, x.CompletedAt);
 
-    public async Task<WalletItem> GetAsync(Guid userId, bool canTopUp, CancellationToken ct)
+    public async Task<WalletItem> GetAsync(Guid userId, CancellationToken ct)
     {
-        var wallet = await db.Wallets.AsNoTracking().SingleOrDefaultAsync(x => x.UserId == userId, ct);
-        if (wallet is null)
-        {
-            await using var transaction = await db.Database.BeginTransactionAsync(ct);
-            wallet = await GetOrCreateLockedAsync(userId, ct);
-            await db.SaveChangesAsync(ct);
-            await transaction.CommitAsync(ct);
-        }
-        return new WalletItem(wallet.Id, userId, wallet.Balance, wallet.LockedBalance, canTopUp);
+        var canTopUp = simulator.Allows(userId);
+        var unavailableReason = simulator.UnavailableReason(userId);
+        var query = db.Wallets.AsNoTracking().Where(w => w.UserId == userId)
+            .Select(w => new WalletItem(w.Id, w.UserId, w.Balance, w.LockedBalance, canTopUp,
+                db.ContractFunds.Where(f => f.WalletId == w.Id && f.Kind == FundKind.Escrow).Sum(f => f.Remaining),
+                db.ContractFunds.Where(f => f.WalletId == w.Id && f.Kind == FundKind.Deposit).Sum(f => f.Remaining),
+                unavailableReason));
+        var wallet = await query.SingleOrDefaultAsync(ct);
+        if (wallet is not null) return wallet;
+
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        await GetOrCreateLockedAsync(userId, ct);
+        await db.SaveChangesAsync(ct);
+        wallet = await query.SingleAsync(ct);
+        await transaction.CommitAsync(ct);
+        return wallet;
     }
 
     public async Task<WalletTopUpItem?> StartTopUpAsync(Guid userId, TopUpRequest request,
@@ -70,7 +77,7 @@ public class WalletService(PaymentDbContext db)
     {
         var userId = await db.TopUpPayments.Where(x => x.Id == callback.TopUpId)
             .Select(x => (Guid?)x.Wallet.UserId).SingleOrDefaultAsync(ct);
-        if (userId is null) return new(null);
+        if (userId is null || !simulator.Allows(userId.Value)) return new(null);
 
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.LockWalletAsync(userId.Value, ct);

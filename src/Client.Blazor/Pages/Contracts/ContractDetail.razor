@@ -1,126 +1,432 @@
-﻿@page "/hop-dong/{Id:guid}"
-@attribute [Authorize]
+@page "/hop-dong/{Id:guid}"
+@attribute [Authorize(Roles = "Employer,Freelancer")]
+@implements IAsyncDisposable
 @inject ContractApiService Api
+@inject WalletApiService WalletApi
 @inject AuthenticationStateProvider Auth
+@inject IJSRuntime JS
+@using Shared.Contracts.Payments
+@using static Client.Blazor.Services.ContractPresentation
 
 <PageTitle>Chi tiết hợp đồng · JobPlatform</PageTitle>
-@if (error is not null) { <div class="alert alert-danger">@error</div> }
-@if (ok is not null) { <div class="alert alert-success">@ok</div> }
-@if (c is null) { <p>Đang tải…</p> }
-else
-{
-    <div class="d-flex justify-content-between flex-wrap gap-2 mb-3">
-        <div><h2 class="fw-bold mb-1">@c.Title</h2>
-            <span class="badge bg-secondary">@ContractApiService.StatusText(c.Status)</span> <span class="text-muted">· phiên bản v@c.CurrentVersion</span></div>
-        <a class="btn btn-outline-secondary align-self-start" href="hop-dong">← Danh sách</a>
-    </div>
+<div class="contract-workspace contract-detail">
+    <nav class="contract-back" aria-label="Điều hướng hợp đồng"><a href="hop-dong"><i class="bi bi-arrow-left" aria-hidden="true"></i> Hợp đồng của tôi</a></nav>
+    @if (loadError is not null) { <div class="alert alert-danger" role="alert">@loadError <button class="btn btn-outline-danger btn-sm ms-2" disabled="@Busy" @onclick="Refresh">Thử lại</button></div> }
+    @if (c is null && loading) { <div class="card contract-panel contract-pad placeholder-glow" role="status"><span class="visually-hidden">Đang tải hợp đồng…</span><span class="placeholder col-7"></span><span class="placeholder col-4"></span></div> }
+    @if (c is not null)
+    {
+        <header class="contract-hero contract-detail-hero">
+            <div>
+                <div class="contract-meta">
+                    <span class="contract-chip @HeaderTone">@HeaderStatus</span>
+                    @if (c.InDispute || funds?.OnHold == true) { <span class="contract-chip warning">Hồ sơ đang xử lý</span> }
+                    <span>Phiên bản v@(c.CurrentVersion)</span>
+                </div>
+                <h1>@c.Title</h1>
+                <p><strong>@Ui.Vnd(c.TotalAmount)</strong><span aria-hidden="true"> · </span>@Date(c.StartDate) – @Date(c.EndDate)</p>
+            </div>
+            <button class="btn btn-outline-primary" type="button" disabled="@Busy" @onclick="Refresh"><i class="bi bi-arrow-clockwise" aria-hidden="true"></i> @(loading ? "Đang làm mới…" : "Làm mới trạng thái")</button>
+        </header>
 
-    <div class="card mb-3"><div class="card-body">
-        <h5 class="fw-bold">Điều khoản</h5>
-        <p><b>Phạm vi:</b> @c.Scope</p><p><b>Đầu ra:</b> @c.Deliverables</p><p><b>Tiêu chí nghiệm thu:</b> @c.AcceptanceCriteria</p>
-        <div class="row">
-            <div class="col-md-3"><b>Giá trị:</b> @c.TotalAmount.ToString("N0") ₫</div>
-            <div class="col-md-3"><b>Phí nền tảng:</b> @((c.FeeRate * 100).ToString("0.##"))%</div>
-            <div class="col-md-3"><b>Tiền cọc Freelancer:</b> @c.DepositAmount.ToString("N0") ₫ (@((c.DepositRate * 100).ToString("0.##"))%)</div>
-            <div class="col-md-3"><b>Số lần sửa tối đa:</b> @c.RevisionLimit</div>
+        @if (actionError is not null) { <div class="alert alert-danger" role="alert">@actionError @if (walletContext) { <a class="alert-link" href="soon/vi">Xem ví điện tử</a> }</div> }
+        @if (feedback is not null) { <div class="alert alert-info" role="status">@feedback</div> }
+
+        <section class="card contract-panel contract-next" aria-labelledby="contract-next-heading">
+            <span class="contract-icon info"><i class="bi bi-compass" aria-hidden="true"></i></span>
+            <div><h2 id="contract-next-heading">Bước tiếp theo</h2><p>@NextStep()</p></div>
+            <div class="contract-links">
+                @if (c.Status != "Draft") { <a class="btn btn-light-blue btn-sm" href="soon/vi"><i class="bi bi-wallet2" aria-hidden="true"></i> Ví điện tử</a> }
+                @if (c.Status is "Active" or "Completed" or "Cancelled" || c.InDispute)
+                { <a class="btn btn-outline-secondary btn-sm" href="tranh-chap?contractId=@c.Id">Hủy hợp đồng và tranh chấp</a> }
+            </div>
+        </section>
+
+        <div class="contract-overview">
+            <section class="card contract-panel" aria-labelledby="contract-sign-heading">
+                <div class="contract-panel-head"><h2 id="contract-sign-heading"><i class="bi bi-pen" aria-hidden="true"></i> Ký xác nhận</h2><span class="contract-muted">Bản điều khoản v@(c.CurrentVersion)</span></div>
+                <div class="contract-signatures">
+                    <div><strong>Nhà tuyển dụng</strong><small>@PartyLabel(c.EmployerId, employer)</small><span class="contract-chip @(c.EmployerConfirmed ? "positive" : "warning")">@(c.EmployerConfirmed ? $"Đã ký v{c.CurrentVersion}" : "Chưa ký")</span></div>
+                    <div><strong>Freelancer</strong><small>@PartyLabel(c.FreelancerId, !employer)</small><span class="contract-chip @(c.FreelancerConfirmed ? "positive" : "warning")">@(c.FreelancerConfirmed ? $"Đã ký v{c.CurrentVersion}" : "Chưa ký")</span></div>
+                </div>
+                @if (c.Status == "Draft")
+                {
+                    <div class="contract-sign-footer"><p><strong>Hạn ký</strong> · @(c.ExpiresAt == default ? "Chưa có dữ liệu" : UtcInstant(c.ExpiresAt).ToLocalTime().ToString("dd/MM/yyyy HH:mm"))</p>
+                        @if (loadError is null)
+                        {
+                            <div class="contract-action-row">
+                                @if (!MySigned && DraftOpen(c, DateTime.UtcNow)) { <button class="btn btn-primary" type="button" disabled="@Busy" @onclick="ReviewSign">Đồng ý và xác nhận</button> }
+                                @if (employer) { <a class="btn btn-outline-primary" href="hop-dong/@c.Id/sua">Sửa điều khoản</a> }
+                                <button class="btn btn-outline-danger" type="button" disabled="@Busy" @onclick="ReviewReject">Từ chối</button>
+                            </div>
+                        }
+                    </div>
+                }
+            </section>
+
+            <section class="card contract-panel" aria-labelledby="contract-finance-heading">
+                <div class="contract-panel-head"><div><h2 id="contract-finance-heading"><i class="bi bi-wallet2" aria-hidden="true"></i> Tình trạng tài chính</h2><p class="contract-muted">@FundsCaption</p></div></div>
+                @if (fundError is not null) { <p class="contract-fund-error" role="status">@fundError <button class="btn btn-outline-secondary btn-sm ms-2" type="button" disabled="@Busy" @onclick="Refresh">Thử lại</button></p> }
+                <div class="contract-finance-grid">
+                    <div><span>Tổng giá trị hợp đồng</span><strong>@Ui.Vnd(c.TotalAmount)</strong></div>
+                    <div><span>Ký quỹ còn giữ</span><strong>@Money(EscrowRemaining)</strong></div>
+                    <div><span>Tiền cọc Freelancer còn giữ</span><strong>@Money(Deposit(funds)?.Remaining ?? (funds is not null ? 0 : (decimal?)null))</strong><small>@(c.Status == "Draft" ? "Chờ hợp đồng có hiệu lực" : DepositStatus(c, funds))</small></div>
+                    <div><span>Đã giải ngân</span><strong>@Money(ReleasedTotal(funds))</strong><small>@ReleasedCaption</small></div>
+                </div>
+                @if (!employer && loadError is null && CanHoldDeposit(c, funds) && !requestedFunds.Contains(Guid.Empty))
+                {
+                    <div class="contract-sign-footer"><button class="btn btn-primary" type="button" disabled="@Busy" @onclick="() => ReviewFund(null, c.DepositAmount)">Đặt cọc @Ui.Vnd(c.DepositAmount)</button></div>
+                }
+                else if (!employer && DepositPending)
+                { <div class="contract-sign-footer"><span class="contract-chip warning">Chờ Contract xác nhận tiền cọc</span></div> }
+            </section>
         </div>
-        <div class="mt-2 text-muted">@c.StartDate.ToString("dd/MM/yyyy") → @c.EndDate.ToString("dd/MM/yyyy") · cập nhật tiến độ mỗi @c.ProgressIntervalDays ngày</div>
-    </div></div>
 
-    @if (c.Status == "Draft")
-    {
-        <div class="card mb-3 border-primary"><div class="card-body">
-            <h5 class="fw-bold">Ký xác nhận</h5>
-            <span class="badge @(c.EmployerConfirmed ? "bg-success" : "bg-warning text-dark")">Nhà tuyển dụng: @(c.EmployerConfirmed ? "đã ký" : "chưa ký")</span>
-            <span class="badge @(c.FreelancerConfirmed ? "bg-success" : "bg-warning text-dark")">Freelancer: @(c.FreelancerConfirmed ? "đã ký" : "chưa ký")</span>
-            <span class="text-muted ms-2">Hết hạn: @c.ExpiresAt.ToLocalTime().ToString("dd/MM/yyyy HH:mm")</span>
-            <div class="mt-3 d-flex gap-2">
-                @if (!MySigned) { <button class="btn btn-primary" disabled="@busy" @onclick="Confirm">Đồng ý và xác nhận</button> }
-                @if (isEmployer) { <a class="btn btn-outline-primary" href="hop-dong/@c.Id/sua">Sửa điều khoản</a> }
-                <button class="btn btn-outline-danger" disabled="@busy" @onclick="Reject">Từ chối</button>
+        <section aria-labelledby="contract-milestone-heading" class="contract-milestones">
+            <div class="contract-section-heading"><h2 id="contract-milestone-heading">Milestone</h2><span class="contract-muted">@c.Milestones.Count mốc</span></div>
+            @if (c.Milestones.Count == 0) { <div class="card contract-panel contract-pad">Chưa có milestone.</div> }
+            @foreach (var milestone in c.Milestones.OrderBy(m => m.Order))
+            {
+                var input = Edit(milestone);
+                var escrow = Escrow(funds, milestone.Id);
+                var progress = Math.Clamp(milestone.ProgressPercent, 0, 100);
+                <article class="card contract-panel contract-milestone @(SelectedMilestone == milestone.Id ? "border-primary contract-selected" : "")" id="milestone-@milestone.Id" tabindex="-1" @key="milestone.Id">
+                    <div class="contract-panel-head">
+                        <div class="contract-milestone-title"><span class="contract-order" aria-label="Milestone số @milestone.Order">@milestone.Order</span><div><h3>@MilestoneTitle(milestone)</h3><p class="contract-muted">Hạn hoàn thành @Date(milestone.DueDate)</p></div></div>
+                        <span class="contract-chip @MilestoneTone(milestone.Status)">@ContractApiService.StatusText(milestone.Status)@(milestone.AutoApproved ? " · tự nghiệm thu" : "")</span>
+                    </div>
+                    <div class="contract-milestone-body">
+                        <div class="contract-milestone-facts">
+                            <div><span>Giá trị</span><strong>@Ui.Vnd(milestone.Amount)</strong></div>
+                            <div><span>Ký quỹ còn giữ</span><strong>@Money(funds is null ? null : escrow?.Remaining ?? 0)</strong><small>@(requestedFunds.Contains(milestone.Id) && !milestone.PaymentEscrowConfirmed ? "Chờ Contract xác nhận ký quỹ" : EscrowStatus(funds, milestone))</small></div>
+                            <div><span>Bàn giao</span><strong>@(milestone.Submissions.Count == 0 ? "Chưa nộp" : $"{milestone.Submissions.Count} bản nộp")</strong><small>@ReviewCaption(milestone)</small></div>
+                        </div>
+                        <div class="contract-progress"><div><span>Tiến độ</span><strong>@progress%</strong></div><progress aria-label="Tiến độ @MilestoneTitle(milestone)" value="@progress" max="100"></progress></div>
+                        @if (milestone.Submissions.Count > 0)
+                        {
+                            <details class="contract-accordion"><summary>Các bản nộp công việc <span>@milestone.Submissions.Count</span></summary>
+                                @foreach (var submission in milestone.Submissions.OrderByDescending(x => x.Version))
+                                {
+                                    <div class="contract-attachment"><strong>Bản nộp @submission.Version@(submission.IsLate ? " · trễ hạn" : "")</strong>
+                                        @if (submission.SubmittedAt is { } at) { <small>@at.ToLocalTime().ToString("dd/MM/yyyy HH:mm")</small> }
+                                        @if (DisputePresentation.SafeEvidence(submission.ArtifactUrl)) { <a href="@submission.ArtifactUrl" target="_blank" rel="noopener noreferrer">Mở sản phẩm <i class="bi bi-box-arrow-up-right" aria-hidden="true"></i></a> }
+                                        @if (!string.IsNullOrWhiteSpace(submission.Note)) { <p class="contract-user-text">@submission.Note</p> }
+                                        @if (!string.IsNullOrWhiteSpace(submission.RevisionReason)) { <p class="contract-user-text"><strong>Yêu cầu chỉnh sửa:</strong> @submission.RevisionReason</p> }
+                                    </div>
+                                }
+                            </details>
+                        }
+                        @if (milestone.Updates.Count > 0)
+                        {
+                            <details class="contract-accordion"><summary>Lịch sử cập nhật tiến độ</summary>
+                                @foreach (var update in milestone.Updates.OrderByDescending(x => x.CreatedAt))
+                                { <div class="contract-attachment"><strong>@update.Percent%</strong><small>@UtcInstant(update.CreatedAt).ToLocalTime().ToString("dd/MM/yyyy HH:mm")</small><p class="contract-user-text">@update.Note</p></div> }
+                            </details>
+                        }
+                        @if (loadError is null && employer && CanHoldEscrow(c, funds, milestone) && !requestedFunds.Contains(milestone.Id))
+                        {
+                            <div class="contract-action-row"><button class="btn btn-primary" type="button" disabled="@Busy" @onclick="() => ReviewFund(milestone, milestone.Amount)">Ký quỹ @Ui.Vnd(milestone.Amount)</button></div>
+                        }
+                        @if (loadError is null && !employer && CanWork(c, funds, milestone))
+                        {
+                            <div class="contract-work-controls">
+                                <div class="contract-inline-inputs">
+                                    <div><label class="form-label" for="progress-@milestone.Id">Tiến độ (%)</label><input id="progress-@milestone.Id" type="number" min="0" max="100" step="1" class="form-control" @bind="input.Percent" @bind:event="oninput" /></div>
+                                    <div><label class="form-label" for="progress-note-@milestone.Id">Ghi chú tiến độ</label><input id="progress-note-@milestone.Id" class="form-control" @bind="input.ProgressNote" /></div>
+                                    <button class="btn btn-outline-primary" type="button" disabled="@(Busy || input.Percent is null or < 0 or > 100)" @onclick="() => SaveProgress(milestone, input)">Lưu tiến độ</button>
+                                </div>
+                                <div class="contract-inline-inputs contract-submit-work">
+                                    <div><label class="form-label" for="artifact-@milestone.Id">Đường dẫn sản phẩm</label><input id="artifact-@milestone.Id" type="url" class="form-control" placeholder="https://…" @bind="input.Url" @bind:event="oninput" /></div>
+                                    <div><label class="form-label" for="submission-note-@milestone.Id">Ghi chú bàn giao</label><input id="submission-note-@milestone.Id" class="form-control" @bind="input.SubmissionNote" /></div>
+                                    <button class="btn btn-primary" type="button" disabled="@(Busy || !DisputePresentation.SafeEvidence(input.Url.Trim()))" @onclick="() => ReviewSubmission(milestone, input)">Nộp sản phẩm</button>
+                                </div>
+                            </div>
+                        }
+                        @if (loadError is null && employer && CanReview(c, funds, milestone))
+                        {
+                            <div class="contract-work-controls">
+                                @if (CanRequestRevision(c, funds, milestone))
+                                {
+                                    <div class="contract-revision"><label class="form-label" for="revision-@milestone.Id">Lý do yêu cầu chỉnh sửa</label><input id="revision-@milestone.Id" class="form-control" placeholder="Nêu phần chưa đạt, tối thiểu 10 ký tự" @bind="input.Reason" @bind:event="oninput" /><small>Còn @(c.RevisionLimit - milestone.RevisionCount) lượt chỉnh sửa</small></div>
+                                }
+                                <div class="contract-action-row">
+                                    <button class="btn btn-primary" type="button" disabled="@Busy" @onclick="() => ReviewApproval(milestone)">Nghiệm thu</button>
+                                    @if (CanRequestRevision(c, funds, milestone))
+                                    { <button class="btn btn-outline-primary" type="button" disabled="@(Busy || input.Reason.Trim().Length < 10)" @onclick="() => RequestRevision(milestone, input)">Yêu cầu chỉnh sửa</button> }
+                                </div>
+                            </div>
+                        }
+                    </div>
+                </article>
+            }
+        </section>
+
+        <section class="card contract-panel" aria-labelledby="contract-terms-heading">
+            <div class="contract-panel-head"><h2 id="contract-terms-heading"><i class="bi bi-file-earmark-text" aria-hidden="true"></i> Điều khoản hợp đồng</h2><span class="contract-muted">v@(c.CurrentVersion)</span></div>
+            <details class="contract-accordion"><summary>Phạm vi và đầu ra</summary><div class="contract-terms-body"><p class="contract-user-text"><strong>Phạm vi:</strong> @c.Scope</p><p class="contract-user-text"><strong>Đầu ra:</strong> @c.Deliverables</p></div></details>
+            <details class="contract-accordion"><summary>Tiêu chí nghiệm thu</summary><div class="contract-terms-body"><p class="contract-user-text">@c.AcceptanceCriteria</p></div></details>
+            <details class="contract-accordion"><summary>Điều khoản tài chính</summary><div class="contract-terms-body"><p>Giá trị @Ui.Vnd(c.TotalAmount) · Phí nền tảng @Percent(c.FeeRate)</p><p>Cọc Freelancer theo hợp đồng @Ui.Vnd(c.DepositAmount) (@Percent(c.DepositRate))</p></div></details>
+            <details class="contract-accordion"><summary>Cập nhật tiến độ và chỉnh sửa</summary><div class="contract-terms-body"><p>Cập nhật mỗi @c.ProgressIntervalDays ngày và tối đa @c.RevisionLimit lượt chỉnh sửa.</p></div></details>
+            <details class="contract-accordion"><summary>Hủy hợp đồng và tranh chấp</summary><div class="contract-terms-body"><p>Xem các hồ sơ và phương án xử lý gắn với hợp đồng này.</p><a href="tranh-chap?contractId=@c.Id">Mở hồ sơ hủy và tranh chấp <i class="bi bi-chevron-right" aria-hidden="true"></i></a></div></details>
+        </section>
+    }
+    <dialog class="contract-dialog" @ref="dialog" aria-labelledby="contract-dialog-title" aria-describedby="contract-dialog-description">
+        @if (pending is { } choice)
+        {
+            <div class="contract-dialog-head"><span class="contract-icon info"><i class="bi bi-shield-check" aria-hidden="true"></i></span><div><h2 id="contract-dialog-title">@choice.Title</h2><p>@c?.Title</p></div></div>
+            <div class="contract-dialog-body"><p id="contract-dialog-description">@choice.Description</p>
+                @if (choice.Amount is decimal amount)
+                {
+                    <dl class="contract-money-rows"><div><dt>Số tiền cần giữ</dt><dd>@Ui.Vnd(amount)</dd></div><div><dt>Số dư khả dụng</dt><dd>@Money(choice.Available)</dd></div>
+                        @if (choice.Available is decimal available && available < amount) { <div><dt>Còn thiếu</dt><dd>@Ui.Vnd(amount - available)</dd></div> }
+                    </dl>
+                    @if (choice.Available is decimal current && current < amount) { <p class="contract-notice" role="status">Số dư khả dụng chưa đủ. <a href="soon/vi">Xem ví điện tử</a>.</p> }
+                    else if (choice.Available is null) { <p class="contract-muted">Chưa đọc được số dư. Payment vẫn kiểm tra số dư khi bạn xác nhận.</p> }
+                }
             </div>
-        </div></div>
-    }
-
-    @if (c.Status == "Active" && !c.DepositHeld)
-    {
-        <div class="alert alert-warning">Freelancer chưa đặt cọc nên chưa thể bắt đầu (ký quỹ/đặt cọc làm ở lượt 5).
-            @* TODO(LUOT-5): XÓA nút DEV *@
-            <button class="btn btn-sm btn-dark ms-2" @onclick="DevFund">[DEV] Giả lập Funded</button></div>
-    }
-
-    <h5 class="fw-bold">Milestone</h5>
-    @foreach (var m in c.Milestones)
-    {
-        <div class="card mb-3"><div class="card-body">
-            <div class="d-flex justify-content-between flex-wrap">
-                <div><b>#@m.Order @m.Title</b> · @m.Amount.ToString("N0") ₫ · hạn @m.DueDate.ToString("dd/MM/yyyy")</div>
-                <span class="badge bg-info text-dark">@ContractApiService.StatusText(m.Status)@(m.AutoApproved ? " (tự nghiệm thu)" : "")</span>
-            </div>
-            <div class="progress my-2" style="height:8px"><div class="progress-bar" style="width:@m.ProgressPercent%"></div></div>
-            <small class="text-muted">Tiến độ @m.ProgressPercent% · chỉnh sửa @m.RevisionCount/@c.RevisionLimit</small>
-
-            @foreach (var s in m.Submissions)
-            {
-                <div class="border rounded p-2 mt-2"><b>Bản nộp @s.Version</b>@(s.IsLate ? " (trễ hạn)" : ""):
-                    <a href="@s.ArtifactUrl" target="_blank" rel="noopener">@s.ArtifactUrl</a> <span class="text-muted">@s.Note</span>
-                    @if (s.RevisionReason is not null) { <div class="text-danger">Yêu cầu sửa: @s.RevisionReason</div> }</div>
-            }
-
-            @if (isFreelancer && c.Status == "Active" && c.DepositHeld && m.Status is "Funded" or "InProgress" or "RevisionRequested")
-            {
-                <div class="row g-2 mt-2">
-                    <div class="col-md-2"><input type="number" min="0" max="100" class="form-control" placeholder="%" @bind="Get(m.Id).Percent" /></div>
-                    <div class="col-md-4"><input class="form-control" placeholder="Ghi chú tiến độ" @bind="Get(m.Id).Note" /></div>
-                    <div class="col-md-2"><button class="btn btn-outline-primary w-100" disabled="@busy" @onclick="() => Progress(m)">Lưu tiến độ</button></div>
-                    <div class="col-md-4"></div>
-                    <div class="col-md-6"><input class="form-control" placeholder="Đường dẫn sản phẩm (https://…)" @bind="Get(m.Id).Url" /></div>
-                    <div class="col-md-3"><button class="btn btn-primary w-100" disabled="@busy" @onclick="() => Submit(m)">Nộp sản phẩm</button></div>
-                </div>
-            }
-            @if (isEmployer && m.Status == "Submitted")
-            {
-                <div class="row g-2 mt-2">
-                    <div class="col-md-3"><button class="btn btn-success w-100" disabled="@busy" @onclick="() => Approve(m)">Nghiệm thu</button></div>
-                    <div class="col-md-6"><input class="form-control" placeholder="Nêu cụ thể phần chưa đạt…" @bind="Get(m.Id).Reason" /></div>
-                    <div class="col-md-3"><button class="btn btn-outline-danger w-100" disabled="@busy" @onclick="() => Revise(m)">Yêu cầu chỉnh sửa</button></div>
-                </div>
-            }
-        </div></div>
-    }
-}
+            <div class="contract-dialog-actions"><button class="btn btn-outline-secondary" type="button" @onclick="CloseDialog">Quay lại</button><button class="btn btn-primary" type="button" disabled="@(Busy || choice.Insufficient)" @onclick="ApplyDialog">Xác nhận</button></div>
+        }
+    </dialog>
+</div>
 
 @code {
     [Parameter] public Guid Id { get; set; }
-    class Box { public int Percent; public string? Note, Url, Reason; }
-    readonly Dictionary<Guid, Box> boxes = new();
-    Box Get(Guid id) => boxes.TryGetValue(id, out var b) ? b : boxes[id] = new();
-    ContractVm? c; string? error, ok; bool busy, isEmployer, isFreelancer;
-    bool MySigned => isEmployer ? c!.EmployerConfirmed : c!.FreelancerConfirmed;
+    [SupplyParameterFromQuery(Name = "milestoneId")] public Guid? SelectedMilestone { get; set; }
 
-    protected override async Task OnInitializedAsync()
+    private ContractVm? c;
+    private ContractFundSummary? funds;
+    private Guid? currentId;
+    private Guid? focusedMilestone;
+    private bool employer, loading, operation;
+    private int loadVersion;
+    private string? loadError, fundError, actionError, feedback;
+    private bool walletContext, showDialog;
+    private ElementReference dialog;
+    private IJSObjectReference? module;
+    private Confirmation? pending;
+    private readonly Dictionary<Guid, MilestoneEdit> inputs = [];
+    private readonly HashSet<Guid> requestedFunds = [];
+
+    private sealed class MilestoneEdit { public int? Percent { get; set; } public string ProgressNote = "", SubmissionNote = "", Url = "", Reason = ""; }
+    private sealed record Confirmation(Guid ContractId, string Title, string Description, Func<Task> Apply, string Feedback,
+        decimal? Amount = null, decimal? Available = null, Guid? FundTarget = null)
     {
-        var user = (await Auth.GetAuthenticationStateAsync()).User;
-        isEmployer = user.IsInRole("Employer"); isFreelancer = user.IsInRole("Freelancer");
-        await Reload();
+        public bool Insufficient => Amount is decimal requested && Available is decimal value && value < requested;
     }
 
-    async Task Reload() { try { c = await Api.GetAsync(Id); } catch (Exception ex) { error = ContractApiService.Error(ex); } }
-
-    async Task Run(Func<Task> act, string done)
+    private bool Busy => operation || loading;
+    private bool MySigned => employer ? c!.EmployerConfirmed : c!.FreelancerConfirmed;
+    private string HeaderStatus => c!.Status == "Draft" && !c.EmployerConfirmed && !c.FreelancerConfirmed ? "Bản nháp" : ContractApiService.StatusText(c.Status);
+    private string HeaderTone => c!.Status == "Draft" && (c.EmployerConfirmed || c.FreelancerConfirmed) ? "warning" : ContractTone(c.Status);
+    private decimal? EscrowRemaining => funds?.Funds.Where(f => f.Kind == FundKind.Escrow).Sum(f => f.Remaining);
+    private bool DepositPending => !c!.PaymentDepositConfirmed && (requestedFunds.Contains(Guid.Empty) || (Deposit(funds)?.Remaining ?? 0) > 0);
+    private string FundsCaption => funds switch
     {
-        busy = true; error = ok = null;
-        try { await act(); ok = done; await Reload(); }
-        catch (Exception ex) { error = ContractApiService.Error(ex); }
-        busy = false;
+        { Closed: true } => "Payment đã quyết toán hợp đồng.",
+        { OnHold: true } => "Đang giữ tiền để xử lý hồ sơ.",
+        _ when c?.Status == "Draft" => "Ký quỹ và đặt cọc chỉ thực hiện khi hợp đồng có hiệu lực.",
+        _ => "Theo dõi số tiền còn giữ và kết quả từ Payment."
+    };
+    private string ReleasedCaption => funds is null ? "" : ReleasedTotal(funds) is null
+        ? "API chưa tách tiền giải ngân và tiền hoàn của khoản quyết toán một phần." : "Tổng trước phí nền tảng";
+
+    protected override async Task OnInitializedAsync() => employer = (await Auth.GetAuthenticationStateAsync()).User.IsInRole("Employer");
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (currentId == Id)
+        {
+            if (SelectedMilestone is null) focusedMilestone = null;
+            return;
+        }
+        currentId = Id;
+        focusedMilestone = null;
+        c = null;
+        funds = null;
+        actionError = feedback = null;
+        inputs.Clear();
+        requestedFunds.Clear();
+        await Load(Id);
     }
 
-    Task Confirm() => Run(() => Api.ConfirmAsync(Id, c!.CurrentVersion), "Đã xác nhận hợp đồng.");
-    Task Reject() => Run(() => Api.RejectAsync(Id), "Đã từ chối hợp đồng.");
-    Task DevFund() => Run(() => Api.DevFundAllAsync(Id), "Đã giả lập Funded + đặt cọc.");
-    Task Progress(MilestoneVm m) => Run(() => Api.ProgressAsync(m.Id, Get(m.Id).Percent, Get(m.Id).Note), "Đã lưu tiến độ.");
-    Task Submit(MilestoneVm m) => Run(() => Api.SubmitAsync(m.Id, Get(m.Id).Url ?? "", Get(m.Id).Note), "Đã nộp sản phẩm.");
-    Task Approve(MilestoneVm m) => Run(() => Api.ApproveAsync(m.Id), "Đã nghiệm thu.");
-    Task Revise(MilestoneVm m) => Run(() => Api.RevisionAsync(m.Id, Get(m.Id).Reason ?? ""), "Đã gửi yêu cầu chỉnh sửa.");
+    private async Task Load(Guid id)
+    {
+        var version = ++loadVersion;
+        loading = true;
+        loadError = fundError = null;
+        try
+        {
+            var model = await Api.GetAsync(id);
+            if (version != loadVersion) return;
+            c = model;
+            funds = null;
+            if (model.Status is "Active" or "Completed" or "Cancelled")
+            {
+                try { var summary = await Api.FundsAsync(id); if (version == loadVersion) funds = summary; }
+                catch (Exception) { if (version == loadVersion) fundError = "Chưa tải được số liệu Payment."; }
+            }
+            if (version != loadVersion) return;
+            if (model.PaymentDepositConfirmed) requestedFunds.Remove(Guid.Empty);
+            foreach (var milestone in model.Milestones.Where(m => m.PaymentEscrowConfirmed)) requestedFunds.Remove(milestone.Id);
+        }
+        catch (Exception ex) { if (version == loadVersion) loadError = ContractApiService.Error(ex); }
+        finally { if (version == loadVersion) loading = false; }
+    }
+
+    private Task Refresh()
+    {
+        if (Busy) return Task.CompletedTask;
+        feedback = actionError = null;
+        return Load(Id);
+    }
+
+    private MilestoneEdit Edit(MilestoneVm milestone)
+    {
+        if (inputs.TryGetValue(milestone.Id, out var value)) return value;
+        return inputs[milestone.Id] = new() { Percent = milestone.ProgressPercent };
+    }
+
+    private string NextStep()
+    {
+        var contract = c!;
+        if (contract.Status == "Draft")
+        {
+            if (!DraftOpen(contract, DateTime.UtcNow)) return "Hiện không thể ký bản nháp. Kiểm tra hạn ký hoặc làm mới trạng thái.";
+            return MySigned ? "Bạn đã ký phiên bản này. Hợp đồng chờ chữ ký của bên còn lại." : "Đọc điều khoản của phiên bản hiện tại rồi ký xác nhận nếu đồng ý.";
+        }
+        if (contract.InDispute || funds?.OnHold == true) return "Theo dõi hồ sơ đang xử lý. Các thao tác tài chính và tiến độ đang tạm dừng.";
+        if (contract.Status == "Completed") return "Hợp đồng đã hoàn thành. Xem tình trạng giải ngân và hoàn cọc ở phần tài chính.";
+        if (contract.Status != "Active") return "Xem lại điều khoản và lịch sử của hợp đồng.";
+        if (employer)
+        {
+            if (contract.Milestones.Any(m => CanReview(contract, funds, m))) return "Có sản phẩm đang chờ bạn nghiệm thu. Mở milestone tương ứng để kiểm tra bản nộp.";
+            if (contract.Milestones.Any(m => CanHoldEscrow(contract, funds, m) && !requestedFunds.Contains(m.Id))) return "Có milestone cần ký quỹ. Kiểm tra số tiền tại milestone trước khi xác nhận.";
+        }
+        else
+        {
+            if (DepositPending) return "Payment đã ghi nhận hoặc đang xử lý tiền cọc. Chờ Contract xác nhận trước khi bắt đầu công việc.";
+            if (CanHoldDeposit(contract, funds)) return "Đặt cọc theo thỏa thuận để có thể làm việc ở các milestone đã ký quỹ.";
+            if (contract.Milestones.Any(m => CanWork(contract, funds, m))) return "Bạn có thể cập nhật tiến độ hoặc nộp sản phẩm ở các milestone đủ điều kiện.";
+            if (contract.Milestones.Any(m => m.Status == "Submitted")) return "Sản phẩm đã nộp đang chờ nhà tuyển dụng nghiệm thu.";
+        }
+        if (requestedFunds.Count > 0 || contract.Milestones.Any(m => m.Status == "Approved")) return "Đang chờ xác nhận từ Contract hoặc Payment. Hãy làm mới trạng thái để kiểm tra.";
+        return "Theo dõi điều kiện ký quỹ, đặt cọc và tiến độ của từng milestone.";
+    }
+
+    private void Review(Confirmation choice)
+    {
+        if (Busy || choice.ContractId != Id) return;
+        pending = choice;
+        showDialog = true;
+    }
+
+    private void ReviewSign()
+    {
+        if (c is not { } contract || MySigned || !DraftOpen(contract, DateTime.UtcNow)) return;
+        Review(new(Id, "Xác nhận ký hợp đồng", $"Bạn sẽ ký phiên bản v{contract.CurrentVersion}. Hợp đồng chỉ có hiệu lực sau khi cả hai bên ký cùng phiên bản.",
+            () => Api.ConfirmAsync(contract.Id, contract.CurrentVersion), "Đã ghi nhận xác nhận của bạn. Xem chữ ký của hai bên ở phần ký xác nhận."));
+    }
+
+    private void ReviewReject()
+    {
+        if (c is not { Status: "Draft" } contract) return;
+        Review(new(Id, "Từ chối bản nháp", "Bản nháp sẽ được hủy và hai bên không thể tiếp tục ký phiên bản này.",
+            () => Api.RejectAsync(contract.Id), "Đã ghi nhận việc từ chối hợp đồng."));
+    }
+
+    private async Task ReviewFund(MilestoneVm? milestone, decimal amount)
+    {
+        if (Busy || c is not { } contract || requestedFunds.Contains(milestone?.Id ?? Guid.Empty)) return;
+        if (milestone is null ? employer || !CanHoldDeposit(contract, funds) : !employer || !CanHoldEscrow(contract, funds, milestone)) return;
+        operation = true;
+        decimal? available = null;
+        try { available = (await WalletApi.GetWalletAsync()).Balance; }
+        catch (Exception) { }
+        finally { operation = false; }
+        var title = milestone is null ? "Xác nhận đặt cọc" : "Xác nhận ký quỹ milestone";
+        Review(new(contract.Id, title, "Khoản tiền sẽ chuyển từ số dư khả dụng sang số dư đang khóa sau khi Payment xử lý.",
+            () => Api.FundAsync(contract.Id, milestone?.Id), "Đã gửi yêu cầu Payment. Theo dõi xác nhận và số tiền đang giữ trên trang này.", amount, available, milestone?.Id ?? Guid.Empty));
+    }
+
+    private Task SaveProgress(MilestoneVm milestone, MilestoneEdit input) => c is not null && !employer && CanWork(c, funds, milestone) && input.Percent is >= 0 and <= 100
+        ? Run(Id, () => Api.ProgressAsync(milestone.Id, input.Percent.Value, input.ProgressNote), "Đã lưu tiến độ.") : Task.CompletedTask;
+
+    private void ReviewSubmission(MilestoneVm milestone, MilestoneEdit input)
+    {
+        var url = input.Url.Trim();
+        if (c is null || employer || !CanWork(c, funds, milestone) || !DisputePresentation.SafeEvidence(url)) return;
+        Review(new(Id, "Xác nhận nộp sản phẩm", $"Nhà tuyển dụng sẽ nhận bản nộp mới cho {MilestoneTitle(milestone)} để nghiệm thu.",
+            () => Api.SubmitAsync(milestone.Id, url, input.SubmissionNote), "Đã gửi sản phẩm để nhà tuyển dụng nghiệm thu."));
+    }
+
+    private void ReviewApproval(MilestoneVm milestone)
+    {
+        if (c is null || !employer || !CanReview(c, funds, milestone)) return;
+        Review(new(Id, "Xác nhận nghiệm thu", $"Payment sẽ xử lý giải ngân cho {MilestoneTitle(milestone)} sau khi nhận xác nhận. Giá trị milestone {Ui.Vnd(milestone.Amount)}.",
+            () => Api.ApproveAsync(milestone.Id), "Đã gửi xác nhận nghiệm thu. Payment sẽ cập nhật tình trạng giải ngân sau khi xử lý."));
+    }
+
+    private Task RequestRevision(MilestoneVm milestone, MilestoneEdit input) => c is not null && employer && CanRequestRevision(c, funds, milestone) && input.Reason.Trim().Length >= 10
+        ? Run(Id, () => Api.RevisionAsync(milestone.Id, input.Reason.Trim()), "Đã gửi yêu cầu chỉnh sửa.") : Task.CompletedTask;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (showDialog)
+        {
+            showDialog = false;
+            try { await (await Module()).InvokeVoidAsync("show", dialog); }
+            catch (JSException) { pending = null; actionError = "Không mở được hộp xác nhận. Vui lòng thử lại."; StateHasChanged(); }
+        }
+        if (c is not null && !loading && SelectedMilestone is Guid milestone && focusedMilestone != milestone && c.Milestones.Any(x => x.Id == milestone))
+        {
+            focusedMilestone = milestone;
+            try { await (await Module()).InvokeVoidAsync("focusMilestone", $"milestone-{milestone}"); }
+            catch (JSException) { /* Viền và liên kết milestone vẫn có hiệu lực khi JS không khả dụng. */ }
+        }
+    }
+
+    private async ValueTask<IJSObjectReference> Module() => module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/contract-workspace.js");
+
+    private async Task CloseDialog()
+    {
+        pending = null;
+        if (module is not null) await module.InvokeVoidAsync("close", dialog);
+    }
+
+    private async Task ApplyDialog()
+    {
+        if (Busy || pending is not { Insufficient: false } choice || choice.ContractId != Id) return;
+        // Bỏ bản xác nhận trước khi chờ JS hoặc HTTP để mỗi lần chỉ gửi một request.
+        pending = null;
+        await Run(choice.ContractId, async () => { await CloseDialog(); await choice.Apply(); }, choice.Feedback, choice.FundTarget);
+    }
+
+    private async Task Run(Guid id, Func<Task> action, string done, Guid? fundTarget = null)
+    {
+        if (Busy || id != Id) return;
+        operation = true;
+        feedback = actionError = null;
+        walletContext = fundTarget is not null;
+        try
+        {
+            await action();
+            if (Id != id) return;
+            if (fundTarget is Guid target) requestedFunds.Add(target);
+            feedback = done;
+            await Load(id);
+        }
+        catch (Exception ex) { if (Id == id) actionError = ContractApiService.Error(ex); }
+        finally { operation = false; }
+    }
+
+    private static string ReviewCaption(MilestoneVm milestone) => milestone.Status switch
+    {
+        "Submitted" => "Chờ nghiệm thu", "RevisionRequested" => "Đang chờ chỉnh sửa", "Approved" => "Chờ Payment giải ngân", "Released" => "Đã giải ngân", _ => ""
+    };
+    private static string MilestoneTitle(MilestoneVm milestone) => string.IsNullOrWhiteSpace(milestone.Title) ? "Milestone chưa có tên" : milestone.Title;
+    private static string PartyLabel(Guid id, bool self) => self ? "Bạn" : id == Guid.Empty ? "Chưa có thông tin" : $"Bên đối tác · {DisputePresentation.ShortId(id)}";
+    private static string Money(decimal? value) => value is decimal amount ? Ui.Vnd(amount) : "—";
+    private static string Date(DateTime value) => value == default ? "—" : value.ToString("dd/MM/yyyy");
+    private static string Percent(decimal rate) => $"{rate * 100:0.##}%";
+
+    public async ValueTask DisposeAsync() { if (module is not null) await module.DisposeAsync(); }
 }
-

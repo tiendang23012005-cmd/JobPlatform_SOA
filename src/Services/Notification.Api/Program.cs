@@ -34,7 +34,7 @@ builder.Services.AddSingleton<IEmailSender>(sp =>
     var smtp = sp.GetRequiredService<IOptions<SmtpOptions>>().Value;
 
     if (string.IsNullOrWhiteSpace(smtp.Host))
-        return ActivatorUtilities.CreateInstance<LogEmailSender>(sp);
+        return new UnconfiguredEmailSender();
 
     return ActivatorUtilities.CreateInstance<SmtpEmailSender>(sp);
 });
@@ -72,6 +72,8 @@ builder.Services.AddHostedService<ApplicationSubmittedConsumer>();
 builder.Services.AddHostedService<ApplicationAcceptedConsumer>();
 builder.Services.AddHostedService<ApplicationRejectedConsumer>();
 builder.Services.AddHostedService<WalletTopUpCompletedConsumer>();
+ContractNotifications.Register(builder.Services);
+builder.Services.AddHostedService<BusinessEmailWorker>();
 
 var app = builder.Build();
 
@@ -115,6 +117,7 @@ app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapControllers();
+app.MapHealthChecks("/health/live", new Microsoft.AspNetCore.Diagnostics.HealthChecks.HealthCheckOptions { Predicate = _ => false });
 app.MapHealthChecks("/health");
 
 app.Run();

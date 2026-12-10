@@ -26,6 +26,9 @@ public class UserRegisteredConsumer(RabbitMqConnection mq, IServiceScopeFactory 
         {
             UserId = evt.UserId,
             EventType = evt.EventType,
+            EventId = evt.EventId,
+            CorrelationId = evt.CorrelationId,
+            CreatedAt = evt.OccurredAt,
             Content = $"Mã xác minh đã được gửi tới {evt.Email}.",
             DeliveryStatus = "Sent"
         });

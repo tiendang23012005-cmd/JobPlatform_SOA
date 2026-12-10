@@ -1,4 +1,3 @@
-using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -9,82 +8,119 @@ using Shared.Contracts.Events;
 
 namespace Shared.Infrastructure.Messaging;
 
-/// <summary>
-/// Lớp cơ sở cho consumer: queue bền vững, ack thủ công, retry 3 lần (1s, 2s) rồi chuyển Dead-letter Queue.
-/// Handler phải idempotent theo EventId.
-/// </summary>
+/// <summary>Consumer với xác nhận thủ công, retry và DLQ. Handler xử lý idempotent theo EventId.</summary>
 public abstract class EventConsumer<TEvent>(
     RabbitMqConnection mq, IServiceScopeFactory scopes, ILogger logger) : BackgroundService
     where TEvent : IntegrationEvent
 {
     private const int MaxAttempts = 3;
-
     protected abstract string QueueName { get; }
     protected abstract string RoutingKey { get; }
     protected abstract Task HandleAsync(TEvent evt, IServiceProvider services, CancellationToken ct);
 
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
-        IModel? channel = null;
-        while (!ct.IsCancellationRequested && channel is null)
+        while (!ct.IsCancellationRequested)
         {
-            try { channel = CreateAndDeclare(); }
+            try
+            {
+                using var channel = mq.CreateChannel();
+                FinancialRouting.DeclareQueue(channel, QueueName, RoutingKey);
+                channel.BasicQos(0, 10, false);
+                var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                channel.ModelShutdown += (_, _) => stopped.TrySetResult();
+                var consumer = new AsyncEventingBasicConsumer(channel);
+                consumer.Received += (_, delivery) => ReceiveAsync(channel, delivery, ct);
+                consumer.ConsumerCancelled += (_, _) => { stopped.TrySetResult(); return Task.CompletedTask; };
+                channel.BasicConsume(QueueName, autoAck: false, consumer);
+                await stopped.Task.WaitAsync(ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
             catch (Exception ex)
             {
-                logger.LogWarning("Chưa kết nối được RabbitMQ ({Queue}): {Msg}", QueueName, ex.Message);
-                try { await Task.Delay(3000, ct); } catch (OperationCanceledException) { return; }
+                logger.LogWarning("Kết nối consumer RabbitMQ lỗi ({Queue}, {ErrorType}).", QueueName, ex.GetType().Name);
             }
+            try { await Task.Delay(3000, ct); } catch (OperationCanceledException) { return; }
         }
-        if (channel is null) return;
-
-        var consumer = new AsyncEventingBasicConsumer(channel);
-        consumer.Received += async (_, ea) =>
-        {
-            var json = Encoding.UTF8.GetString(ea.Body.ToArray());
-            for (var attempt = 1; attempt <= MaxAttempts; attempt++)
-            {
-                try
-                {
-                    var evt = JsonSerializer.Deserialize<TEvent>(json)!;
-                    using var scope = scopes.CreateScope();
-                    await HandleAsync(evt, scope.ServiceProvider, ct);
-                    channel.BasicAck(ea.DeliveryTag, false);
-                    return;
-                }
-                catch (Exception ex)
-                {
-                    logger.LogError(ex, "Xử lý {Queue} lỗi (lần {Attempt}/{Max})", QueueName, attempt, MaxAttempts);
-                    if (attempt < MaxAttempts)
-                    {
-                        try { await Task.Delay(TimeSpan.FromSeconds(attempt), ct); } catch (OperationCanceledException) { return; }
-                    }
-                }
-            }
-            channel.BasicNack(ea.DeliveryTag, false, false); // → Dead-letter Queue
-        };
-        channel.BasicConsume(QueueName, autoAck: false, consumer);
-
-        try { await Task.Delay(Timeout.Infinite, ct); } catch (OperationCanceledException) { }
-        channel.Dispose();
     }
 
-    private IModel CreateAndDeclare()
+    private async Task ReceiveAsync(IModel channel, BasicDeliverEventArgs delivery, CancellationToken ct)
     {
-        var ch = mq.CreateChannel();
-        ch.ExchangeDeclare(Topology.Exchange, ExchangeType.Topic, durable: true);
-        ch.ExchangeDeclare(Topology.DeadLetterExchange, ExchangeType.Direct, durable: true);
-
-        var dlq = QueueName + ".dlq";
-        ch.QueueDeclare(dlq, durable: true, exclusive: false, autoDelete: false);
-        ch.QueueBind(dlq, Topology.DeadLetterExchange, QueueName);
-
-        ch.QueueDeclare(QueueName, durable: true, exclusive: false, autoDelete: false, arguments: new Dictionary<string, object>
+        var body = delivery.Body.ToArray();
+        TEvent evt;
+        try
         {
-            ["x-dead-letter-exchange"] = Topology.DeadLetterExchange,
-            ["x-dead-letter-routing-key"] = QueueName
-        });
-        ch.QueueBind(QueueName, Topology.Exchange, RoutingKey);
-        ch.BasicQos(0, 10, false);
-        return ch;
+            using var json = JsonDocument.Parse(body);
+            var root = json.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("EventId", out var id) ||
+                id.ValueKind != JsonValueKind.String || !id.TryGetGuid(out var eventId) || eventId == Guid.Empty ||
+                !root.TryGetProperty("EventType", out var type) || type.ValueKind != JsonValueKind.String || type.GetString() != RoutingKey)
+                throw new JsonException();
+            evt = JsonSerializer.Deserialize<TEvent>(body) ?? throw new JsonException();
+            if (evt.EventType != RoutingKey || evt.SchemaVersion < 1) throw new JsonException();
+        }
+        catch (JsonException)
+        {
+            logger.LogWarning("Payload không hợp lệ ({Queue}, {EventId}, {EventType}).", QueueName,
+                Guid.TryParse(delivery.BasicProperties.MessageId, out var messageId) ? messageId : (Guid?)null, RoutingKey);
+            DeadLetter(channel, delivery, body, 1, "InvalidPayload", ct);
+            return;
+        }
+
+        for (var attempt = 1; attempt <= MaxAttempts && !ct.IsCancellationRequested && channel.IsOpen; attempt++)
+        {
+            try
+            {
+                using var scope = scopes.CreateScope();
+                await HandleAsync(evt, scope.ServiceProvider, ct);
+                if (channel.IsOpen) channel.BasicAck(delivery.DeliveryTag, false);
+                return;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
+            catch (Exception ex)
+            {
+                logger.LogWarning("Xử lý {Queue} lỗi lần {Attempt}/{Max} ({ErrorType}, {EventType}, {EventId}).",
+                    QueueName, attempt, MaxAttempts, ex.GetType().Name, RoutingKey, evt.EventId);
+                if (attempt == MaxAttempts)
+                {
+                    DeadLetter(channel, delivery, body, attempt, ex.GetType().Name, ct);
+                    return;
+                }
+                if (attempt < MaxAttempts)
+                {
+                    try { await Task.Delay(TimeSpan.FromSeconds(1 << (attempt - 1)), ct); }
+                    catch (OperationCanceledException) { return; }
+                }
+            }
+        }
+    }
+
+    private void DeadLetter(IModel consumer, BasicDeliverEventArgs delivery, byte[] body, int attempts,
+        string failureType, CancellationToken ct)
+    {
+        if (ct.IsCancellationRequested || !consumer.IsOpen) return;
+        try
+        {
+            using var publisher = mq.CreateChannel();
+            var props = publisher.CreateBasicProperties();
+            props.Persistent = true;
+            props.MessageId = delivery.BasicProperties.MessageId;
+            props.CorrelationId = delivery.BasicProperties.CorrelationId;
+            props.ContentType = "application/json";
+            props.Type = RoutingKey;
+            props.Headers = new Dictionary<string, object> { ["failure-type"] = failureType, ["attempts"] = attempts };
+            publisher.ConfirmSelect();
+            var returned = false;
+            publisher.BasicReturn += (_, _) => returned = true;
+            publisher.BasicPublish("", QueueName + ".dlq", mandatory: true, props, body);
+            publisher.WaitForConfirmsOrDie(TimeSpan.FromSeconds(5));
+            if (returned) throw new InvalidOperationException();
+            if (consumer.IsOpen) consumer.BasicAck(delivery.DeliveryTag, false);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning("Không gửi được metadata DLQ ({Queue}, {ErrorType}). Dùng định tuyến của broker.", QueueName, ex.GetType().Name);
+            if (consumer.IsOpen) consumer.BasicNack(delivery.DeliveryTag, false, false);
+        }
     }
 }
