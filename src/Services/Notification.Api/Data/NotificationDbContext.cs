@@ -8,6 +8,9 @@ public class Notification
     public Guid UserId { get; set; }
     public string EventType { get; set; } = "";
     public string Content { get; set; } = "";
+    public string? Link { get; set; }
+    public Guid? EventId { get; set; }
+    public string? CorrelationId { get; set; }
     public bool IsRead { get; set; }
     public string DeliveryStatus { get; set; } = "Pending";   // Pending | Sent | Failed
     public string? EmailStatus { get; set; }
@@ -34,6 +37,8 @@ public class NotificationDbContext(DbContextOptions<NotificationDbContext> optio
         {
             e.HasIndex(x => x.UserId);
             e.Property(x => x.EventType).HasMaxLength(100);
+            e.Property(x => x.Link).HasMaxLength(300);
+            e.Property(x => x.CorrelationId).HasMaxLength(128);
             e.Property(x => x.DeliveryStatus).HasMaxLength(20);
             e.Property(x => x.EmailStatus).HasMaxLength(20);
             e.HasIndex(x => new { x.EmailStatus, x.EmailNextAttemptAt });

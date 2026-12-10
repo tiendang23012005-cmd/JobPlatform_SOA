@@ -6,6 +6,9 @@ public record ContractCreatedEvent(Guid ContractId, Guid ApplicationId, Guid Emp
     string Title, decimal TotalAmount) : IntegrationEvent
 { public override string EventType => "ContractCreated"; }
 
+public record ContractDraftRevisedEvent(Guid ContractId, Guid FreelancerId, int Version) : IntegrationEvent
+{ public override string EventType => "ContractDraftRevised"; }
+
 // Payment (lượt 5) dùng FeeRate/DepositAmount/Milestones trong sự kiện này, không đọc lại cấu hình (BR-17)
 public record ContractActivatedEvent(Guid ContractId, Guid EmployerId, Guid FreelancerId, decimal TotalAmount,
     decimal FeeRate, decimal DepositAmount, List<MilestoneInfo> Milestones) : IntegrationEvent

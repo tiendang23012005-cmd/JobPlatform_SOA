@@ -6,6 +6,9 @@ public sealed class ContractCaseVm
     public Guid ContractId { get; set; }
     public Guid? MilestoneId { get; set; }
     public Guid? ProposedBy { get; set; }
+    public Guid OpenedBy { get; set; }
+    public Guid EmployerId { get; set; }
+    public Guid FreelancerId { get; set; }
     public string Title { get; set; } = "";
     public string Category { get; set; } = "";
     public string Kind { get; set; } = "";
@@ -17,6 +20,10 @@ public sealed class ContractCaseVm
     public string? PaymentError { get; set; }
     public bool IsOpen { get; set; }
     public int Version { get; set; }
+    public int CurrentVersion { get; set; }
+    public decimal TotalAmount { get; set; }
+    public decimal DepositAmount { get; set; }
+    public decimal FeeRate { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset? EvidenceDueAt { get; set; }
     public List<MilestoneVm> Milestones { get; set; } = [];
@@ -27,6 +34,23 @@ public sealed class ContractCaseVm
         "Proposed" => "Chờ phản hồi", "HoldPending" => "Chờ giữ tiền", "UnderReview" => "Đang xem xét",
         "AwaitingEvidence" => "Chờ bổ sung chứng cứ", "SettlementPending" => "Chờ Payment xử lý",
         "Resolved" => "Đã giải quyết", "Rejected" => "Đã từ chối", _ => phase
+    };
+
+    public static string PhaseStyle(string phase) => phase switch
+    {
+        "Proposed" or "HoldPending" or "SettlementPending" => "waiting",
+        "UnderReview" => "review",
+        "AwaitingEvidence" => "evidence",
+        "Resolved" => "resolved",
+        "Rejected" => "rejected",
+        _ => "neutral"
+    };
+
+    public static string KindText(string kind) => kind switch
+    {
+        "Dispute" => "Tranh chấp",
+        "Cancellation" => "Hủy hợp đồng",
+        _ => "Chưa xác định"
     };
 }
 

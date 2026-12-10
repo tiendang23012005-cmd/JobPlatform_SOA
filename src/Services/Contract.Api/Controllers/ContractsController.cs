@@ -102,7 +102,8 @@ public class ContractsController(ContractDbContext db, IOptionsMonitor<ContractP
         c.Versions.Add(new ContractVersion { Version = 1, CreatedBy = Me, Snapshot = ContractDomain.BuildSnapshot(c) });
 
         db.Contracts.Add(c);
-        db.AddOutbox(new ContractCreatedEvent(c.Id, c.ApplicationId, c.EmployerId, c.FreelancerId, c.Title, c.TotalAmount));
+        db.AddOutbox(new ContractCreatedEvent(c.Id, c.ApplicationId, c.EmployerId, c.FreelancerId, c.Title, c.TotalAmount)
+        { CorrelationId = HttpContext.TraceIdentifier });
         try { await db.SaveChangesAsync(ct); }
         catch (DbUpdateException) { return Conflict(new { error = "Đơn này đã có hợp đồng." }); } // đụng unique index
         return CreatedAtAction(nameof(Get), new { id = c.Id }, new { c.Id, c.Status, c.CurrentVersion, c.FeeRate, c.DepositAmount });
@@ -132,6 +133,8 @@ public class ContractsController(ContractDbContext db, IOptionsMonitor<ContractP
         c.CurrentVersion++;
         c.ExpiresAt = DateTime.UtcNow.AddDays(o.SignExpiryDays);
         c.Versions.Add(new ContractVersion { Version = c.CurrentVersion, CreatedBy = Me, Snapshot = ContractDomain.BuildSnapshot(c) });
+        db.AddOutbox(new ContractDraftRevisedEvent(c.Id, c.FreelancerId, c.CurrentVersion)
+        { CorrelationId = HttpContext.TraceIdentifier });
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
         return Ok(new { c.Id, c.CurrentVersion });

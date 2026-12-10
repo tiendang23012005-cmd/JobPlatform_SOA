@@ -8,8 +8,10 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Shared.Contracts.Constants;
 using Shared.Contracts.Contracts;
+using Shared.Contracts.Events;
 using Shared.Contracts.Payments;
 using Shared.Infrastructure.Extensions;
+using Shared.Infrastructure.Outbox;
 
 namespace Contract.Api.Controllers;
 
@@ -96,6 +98,7 @@ public sealed class DisputesController(ContractDbContext db) : ControllerBase
             ContractCases.Publish(db, item, FundEventKind.DisputeOpened, Correlation);
         }
         else if (r.Unilateral) ContractCases.Send(db, item, FinancialCaseAction.RefundUnstarted, Correlation);
+        else NotifyCancellationProposal(item);
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
         return CreatedAtAction(nameof(Detail), new { id = item.Id }, View(item));
@@ -116,8 +119,15 @@ public sealed class DisputesController(ContractDbContext db) : ControllerBase
         item.AcceptedBy = null;
         item.PlanJson = JsonSerializer.Serialize(r.Plan);
         ContractCases.Audit(item, Actor, "Proposed", r.Reason);
+        NotifyCancellationProposal(item);
         return null;
     }, ct);
+
+    private void NotifyCancellationProposal(ContractCase item)
+    {
+        var recipient = item.Contract.EmployerId == Actor ? item.Contract.FreelancerId : item.Contract.EmployerId;
+        db.AddOutbox(new CancellationProposedEvent(item.ContractId, item.Id, recipient) { CorrelationId = Correlation });
+    }
 
     [HttpPost("{id:guid}/respond")]
     public Task<IActionResult> Respond(Guid id, CaseResponseRequest r, CancellationToken ct) => Change(id, false, item =>

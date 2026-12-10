@@ -6,6 +6,12 @@
 @using Shared.Contracts.Payments
 @using Shared.Contracts.Contracts
 
+@if (adminView == true)
+{
+    <AdminCaseList ContractId="ContractId" />
+}
+else if (adminView == false)
+{
 <PageTitle>Hủy hợp đồng và tranh chấp · JobPlatform</PageTitle>
 <h2 class="fw-bold">Hủy hợp đồng và tranh chấp</h2>
 @if (error is not null) { <div class="alert alert-danger" role="alert">@error</div> }
@@ -83,6 +89,7 @@ else
         }
     </div>
 }
+}
 
 @code {
     [SupplyParameterFromQuery] public Guid? ContractId { get; set; }
@@ -94,6 +101,7 @@ else
     Guid? milestoneId;
     string? error;
     bool busy;
+    bool? adminView;
     readonly Dictionary<string, string> fieldErrors = new(StringComparer.OrdinalIgnoreCase);
 
     string? Invalid(string field) => fieldErrors.ContainsKey(field) ? "true" : null;
@@ -108,6 +116,9 @@ else
 
     protected override async Task OnParametersSetAsync()
     {
+        var user = (await Auth.GetAuthenticationStateAsync()).User;
+        adminView = user.IsInRole("Admin");
+        if (adminView == true) return;
         if (contract?.Id != ContractId)
         {
             contract = null;
@@ -119,8 +130,7 @@ else
         try
         {
             rows = await Api.CasesAsync(ContractId);
-            var user = (await Auth.GetAuthenticationStateAsync()).User;
-            if (ContractId is Guid id && !user.IsInRole("Admin"))
+            if (ContractId is Guid id)
             {
                 contract = await Api.GetAsync(id);
                 if (contract.Status == "Active") funds = await Api.FundsAsync(id);

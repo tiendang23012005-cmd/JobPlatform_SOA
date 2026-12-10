@@ -18,7 +18,7 @@ public class ContractForm
     public decimal DepositRate { get; set; } = 0.10m;
     public List<MilestoneInput> Milestones { get; set; } = [new()];
 }
-public class SubmissionVm { public int Version { get; set; } public string Note { get; set; } = ""; public string ArtifactUrl { get; set; } = ""; public bool IsLate { get; set; } public string? RevisionReason { get; set; } }
+public class SubmissionVm { public int Version { get; set; } public string Note { get; set; } = ""; public string ArtifactUrl { get; set; } = ""; public bool IsLate { get; set; } public string? RevisionReason { get; set; } public DateTimeOffset? SubmittedAt { get; set; } }
 public class UpdateVm { public int Percent { get; set; } public string Note { get; set; } = ""; public DateTime CreatedAt { get; set; } }
 public class MilestoneVm
 {
@@ -31,6 +31,7 @@ public class MilestoneVm
 public class ContractVm
 {
     public Guid Id { get; set; } public Guid ApplicationId { get; set; } public string Title { get; set; } = "";
+    public Guid EmployerId { get; set; } public Guid FreelancerId { get; set; }
     public string Scope { get; set; } = ""; public string Deliverables { get; set; } = ""; public string AcceptanceCriteria { get; set; } = "";
     public decimal TotalAmount { get; set; } public DateTime StartDate { get; set; } public DateTime EndDate { get; set; }
     public int ProgressIntervalDays { get; set; } public int RevisionLimit { get; set; }

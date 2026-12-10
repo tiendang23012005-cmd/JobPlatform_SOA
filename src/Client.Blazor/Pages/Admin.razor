@@ -135,17 +135,16 @@ else
                         </div>
 
                         <div class="mb-2">
-                            <strong>Nội dung:</strong>
+                            <strong>Sự kiện:</strong> @(message.EventType ?? "Không rõ")
                         </div>
-
-                        <pre class="bg-light p-2 rounded text-wrap">@message.Body</pre>
-
-                        <button class="btn btn-sm btn-warning"
-                                @onclick="ReprocessMessage"
-                                disabled="@processing">
-                            Gửi xử lý lại message đầu tiên trong DLQ
-                        </button>
+                        <div>Lần xử lý: @(message.Attempts?.ToString() ?? "Không có") · Lỗi: @(message.Failure ?? "Không có metadata")</div>
                     </div>
+                }
+                @if (queues.Any(q => q.Name == selectedQueue && q.CanReplay))
+                {
+                    <button class="btn btn-sm btn-warning" @onclick="ReprocessMessage" disabled="@processing">
+                        Gửi xử lý lại message đầu tiên trong DLQ
+                    </button>
                 }
             }
         </div>
@@ -277,6 +276,7 @@ else
         public string Name { get; set; } = "";
         public string DeadLetterQueue { get; set; } = "";
         public uint MessageCount { get; set; }
+        public bool CanReplay { get; set; }
     }
 
     public class DlqResponse
@@ -289,6 +289,8 @@ else
     {
         public string? MessageId { get; set; }
         public string RoutingKey { get; set; } = "";
-        public string Body { get; set; } = "";
+        public string? EventType { get; set; }
+        public int? Attempts { get; set; }
+        public string? Failure { get; set; }
     }
 }

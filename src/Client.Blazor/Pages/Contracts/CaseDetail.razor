@@ -2,10 +2,15 @@
 @attribute [Authorize(Roles = "Admin,Employer,Freelancer")]
 @inject ContractApiService Api
 @inject AuthenticationStateProvider Auth
-@inject IJSRuntime JS
 @using System.Text.Json
 @using Shared.Contracts.Payments
 
+@if (isAdmin == true)
+{
+    <AdminCaseDetail Id="Id" @key="Id" />
+}
+else if (isAdmin == false)
+{
 <PageTitle>Chi tiết hồ sơ · JobPlatform</PageTitle>
 <a class="btn btn-outline-secondary mb-3" href="tranh-chap">Danh sách hồ sơ</a>
 @if (error is not null) { <div class="alert alert-danger" role="alert">@error</div> }
@@ -61,7 +66,7 @@
             }
         </div></div>
     }
-    @if (item.IsOpen && item.Kind == "Cancellation" && item.Phase == "Proposed" && !isAdmin)
+    @if (item.IsOpen && item.Kind == "Cancellation" && item.Phase == "Proposed")
     {
         <section class="card mb-3"><div class="card-body">
             <label for="case-response">Lý do phản hồi hoặc sửa phương án</label>
@@ -78,36 +83,11 @@
     @if (item.IsOpen && item.Kind == "Dispute" && (item.Phase is "UnderReview" or "AwaitingEvidence"))
     {
         <section class="card mb-3"><div class="card-body">
-            <label for="case-action-reason">@(isAdmin ? "Lý do" : "Mô tả chứng cứ")</label>
+            <label for="case-action-reason">Mô tả chứng cứ</label>
             <textarea id="case-action-reason" maxlength="1000" class="form-control mb-2" @bind="reason"></textarea>
-            @if (isAdmin)
-            {
-                <label for="case-days">Số ngày bổ sung chứng cứ</label>
-                <input id="case-days" class="form-control mb-2" type="number" min="1" max="30" @bind="days" />
-                <button class="btn btn-outline-primary mb-2" disabled="@CannotSubmit" @onclick="RequestEvidence">Yêu cầu bổ sung chứng cứ</button>
-                @if (item.Phase == "UnderReview" || item.EvidenceDueAt <= DateTimeOffset.UtcNow)
-                {
-                    <div><button class="btn btn-outline-success" disabled="@CannotSubmit" @onclick="() => Decide(true)">Tiếp tục hợp đồng</button></div>
-                    @if (funds is not null && item.Milestones.Any(CanApprove))
-                    {
-                        <label for="case-approve-milestone" class="form-label mt-3">Milestone đủ điều kiện nghiệm thu</label>
-                        <select id="case-approve-milestone" class="form-select mb-2" @bind="approveMilestone">
-                            <option value="">Chọn milestone</option>
-                            @foreach (var milestone in item.Milestones.Where(CanApprove))
-                            { <option value="@milestone.Id">@milestone.Title</option> }
-                        </select>
-                        <button class="btn btn-outline-success" disabled="@(CannotSubmit || approveMilestone is null)" @onclick="ApproveAndResume">Giải ngân và tiếp tục hợp đồng</button>
-                    }
-                    <SettlementInputs Funds="funds" Milestones="item.Milestones" @ref="allocation" />
-                    <button class="btn btn-danger" disabled="@(CannotSubmit || funds is null)" @onclick="() => Decide(false)">Chấm dứt và quyết toán</button>
-                }
-            }
-            else
-            {
-                <label for="evidence-link">Đường dẫn chứng cứ</label>
-                <input id="evidence-link" type="url" class="form-control mb-2" @bind="url" />
-                <button class="btn btn-primary" disabled="@(CannotSubmit || !IsWebUrl(url))" @onclick="SendEvidence">Gửi chứng cứ</button>
-            }
+            <label for="evidence-link">Đường dẫn chứng cứ</label>
+            <input id="evidence-link" type="url" class="form-control mb-2" @bind="url" />
+            <button class="btn btn-primary" disabled="@(CannotSubmit || !IsWebUrl(url))" @onclick="SendEvidence">Gửi chứng cứ</button>
         </div></section>
     }
 
@@ -116,7 +96,7 @@
         @foreach (var entry in item.Entries)
         {
             <div class="border-bottom py-2">
-                <b>@entry.Label</b> · @entry.CreatedAt.ToLocalTime().ToString("dd/MM/yyyy HH:mm") · v@entry.Version
+                <b>@entry.Label</b> · @entry.CreatedAt.ToLocalTime().ToString("dd/MM/yyyy HH:mm") · v@(entry.Version)
                 <div>@entry.Reason</div>
                 @if (IsWebUrl(entry.EvidenceUrl))
                 { <a href="@entry.EvidenceUrl" target="_blank" rel="noopener noreferrer">Xem chứng cứ</a> }
@@ -124,15 +104,15 @@
         }
     </div></section>
 }
+}
 
 @code {
     [Parameter] public Guid Id { get; set; }
     Guid me;
-    bool isAdmin, busy;
+    bool? isAdmin;
+    bool busy;
     string? error;
     string reason = "", url = "";
-    int days = 7;
-    Guid? approveMilestone;
     ContractCaseVm? item;
     ContractFundSummary? funds;
     SettlementInputs? allocation;
@@ -143,7 +123,7 @@
         var user = (await Auth.GetAuthenticationStateAsync()).User;
         Guid.TryParse(user.FindFirst("sub")?.Value, out me);
         isAdmin = user.IsInRole("Admin");
-        await Reload();
+        if (isAdmin == false) await Reload();
     }
 
     async Task Reload()
@@ -173,24 +153,7 @@
 
     Task Respond(bool accept) => Run("respond", new { item!.Version, Accept = accept, Reason = reason.Trim() });
     Task Propose() => Run("proposal", new { item!.Version, Reason = reason.Trim(), Plan = allocation!.Read() });
-    Task RequestEvidence() => Run("request-evidence", new { Reason = reason.Trim(), Days = days });
     Task SendEvidence() => Run("evidence", new { Description = reason.Trim(), Url = url.Trim() });
-    async Task Decide(bool resume)
-    {
-        if (await JS.InvokeAsync<bool>("confirm", resume ? "Xác nhận tiếp tục hợp đồng?" : "Xác nhận chấm dứt hợp đồng và phân bổ số tiền đã nhập?"))
-            await Run("decision", new { Continue = resume, Reason = reason.Trim(), Plan = resume ? null : allocation!.Read() });
-    }
-
-    bool CanApprove(MilestoneVm milestone) => milestone.Status == "Submitted" &&
-        funds?.Funds.Any(x => x.Kind == FundKind.Escrow && x.TargetId == milestone.Id && x.Remaining == milestone.Amount) == true;
-
-    async Task ApproveAndResume()
-    {
-        var milestone = item?.Milestones.SingleOrDefault(x => x.Id == approveMilestone);
-        if (milestone is not null && await JS.InvokeAsync<bool>("confirm", $"Nghiệm thu, giải ngân {milestone.Amount:N0} VNĐ trước phí và tiếp tục hợp đồng?"))
-            await Run("decision", new { Continue = true, Reason = reason.Trim(),
-                Plan = new SettlementPlan([new MilestoneAllocation(milestone.Id, milestone.Amount)], 0) });
-    }
 
     static bool IsWebUrl(string? value) => Uri.TryCreate(value, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https";
 }

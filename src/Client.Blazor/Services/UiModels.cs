@@ -1,6 +1,5 @@
 namespace Client.Blazor.Services;
 
-public record NotificationItem(Guid Id, string EventType, string Content, bool IsRead, DateTime CreatedAt);
 
 public record MenuItem(string Icon, string Text, string Href, bool Exact = false);
 public record MenuSection(string Title, MenuItem[] Items);

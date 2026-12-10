@@ -10,15 +10,27 @@ namespace Shared.Infrastructure.Messaging;
 public static class FinancialRouting
 {
     private static readonly string[] OutcomeRoutes = Enum.GetNames<FundEventKind>();
+    private static readonly Dictionary<string, string> NotificationRoutes = new()
+    {
+        ["UserRegistered"] = "user-registered",
+        ["JobApproved"] = "job-approved",
+        ["ApplicationSubmitted"] = "application-submitted",
+        ["ApplicationAccepted"] = "application-accepted",
+        ["ApplicationRejected"] = "application-rejected",
+        ["WalletTopUpCompleted"] = "wallet-topup-completed"
+    };
 
     public static IEnumerable<string> RequiredQueues(string key)
     {
+        if (NotificationRoutes.TryGetValue(key, out var queue)) yield return $"notification.{queue}";
+        if (key == "ApplicationAccepted") yield return "contract.application-accepted";
         if (key is "MilestoneApproved" or "FinancialCaseRequested" or nameof(FundEventKind.ContractCompleted))
             yield return Queue("payment", key);
         if (OutcomeRoutes.Contains(key) && key is not ("ContractCompleted" or "ContractCancelled" or "DisputeOpened" or "DisputeResolved" or "EscrowRefunded"))
             yield return Queue("contract", key);
         if ((OutcomeRoutes.Contains(key) && key != "FinancialCaseConfirmed") ||
-            key is "ContractActivated" or "MilestoneSubmitted" or "MilestoneApproved")
+            key is "ContractCreated" or "ContractDraftRevised" or "ContractActivated" or "MilestoneSubmitted" or "MilestoneApproved" or
+                "RevisionRequested" or "CancellationProposed")
             yield return Queue("notification", key);
     }
 

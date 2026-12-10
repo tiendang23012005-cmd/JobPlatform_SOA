@@ -2,6 +2,11 @@ using Shared.Contracts.Payments;
 
 namespace Shared.Contracts.Events;
 
+public record CancellationProposedEvent(Guid ContractId, Guid CaseId, Guid RecipientId) : IntegrationEvent
+{
+    public override string EventType => "CancellationProposed";
+}
+
 public record FinancialCaseRequestedEvent(Guid ContractId, Guid CaseId, Guid EmployerId, Guid FreelancerId,
     FinancialCaseAction Action, SettlementPlan? Plan = null) : IntegrationEvent
 {

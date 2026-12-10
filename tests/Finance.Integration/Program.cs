@@ -26,6 +26,17 @@ using Payment.Api.Services;
 using Shared.Contracts.Events;
 using Shared.Contracts.Payments;
 
+if (args.Contains("--notifications"))
+{
+    await NotificationChecks.RunAsync();
+    return;
+}
+if (args.Contains("--notification-broker"))
+{
+    await NotificationBrokerChecks.RunAsync();
+    return;
+}
+
 using var connection = new SqliteConnection("Data Source=:memory:");
 await connection.OpenAsync();
 connection.CreateCollation("Latin1_General_100_BIN2", StringComparer.Ordinal.Compare);

@@ -54,14 +54,17 @@ public class OutboxPublisherService<TContext>(
                     .OrderBy(m => m.CreatedAt).Take(50).ToListAsync(ct);
                 foreach (var m in batch)
                 {
-                    mq.Publish(m.EventType, Encoding.UTF8.GetBytes(m.Payload), m.Id);
+                    using var payload = JsonDocument.Parse(m.Payload);
+                    var correlationId = payload.RootElement.TryGetProperty("CorrelationId", out var id) &&
+                        id.ValueKind == JsonValueKind.String ? id.GetString() : null;
+                    mq.Publish(m.EventType, Encoding.UTF8.GetBytes(m.Payload), m.Id, correlationId);
                     m.PublishedAt = DateTime.UtcNow;
                     await db.SaveChangesAsync(ct);
                 }
                 waitBeforePolling = batch.Count == 0;
             }
             catch (OperationCanceledException) { break; }
-            catch (Exception ex) { log.LogWarning("Outbox chưa phát được: {Msg}", ex.Message); }
+            catch (Exception ex) { log.LogWarning("Outbox chưa phát được ({ErrorType}).", ex.GetType().Name); }
 
             if (waitBeforePolling)
             {

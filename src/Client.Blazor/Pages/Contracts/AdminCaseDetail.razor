@@ -1,0 +1,268 @@
+@using Shared.Contracts.Payments
+@using static Client.Blazor.Services.DisputePresentation
+@inject ContractApiService Api
+@inject IJSRuntime JS
+
+<PageTitle>Chi tiết hồ sơ tranh chấp · JobPlatform</PageTitle>
+<div class="admin-case">
+    <nav class="case-back" aria-label="Điều hướng hồ sơ"><a href="tranh-chap"><i class="bi bi-arrow-left" aria-hidden="true"></i> Danh sách hồ sơ</a></nav>
+    @if (loading && item is null)
+    {
+        <div class="card case-panel placeholder-glow" role="status">
+            <span class="visually-hidden">Đang tải hồ sơ…</span>
+            <span class="placeholder col-6"></span><span class="placeholder col-9"></span><span class="placeholder col-4"></span>
+        </div>
+    }
+    @if (error is not null)
+    {
+        <div class="alert alert-danger" role="alert">@error <button class="btn btn-outline-danger btn-sm ms-2" disabled="@loading" @onclick="Reload">Thử lại</button></div>
+    }
+    @if (item is not null)
+    {
+        <header class="case-hero case-detail-hero">
+            <div>
+                <div class="case-hero-meta"><span class="case-status @ContractCaseVm.PhaseStyle(item.Phase)">@ContractCaseVm.PhaseText(item.Phase)</span><span>@ContractCaseVm.KindText(item.Kind)</span></div>
+                <h1>@item.Title</h1>
+                <div class="case-hero-meta">
+                    <span title="@item.Id">Hồ sơ <strong>#@ShortId(item.Id)</strong></span>
+                    <button type="button" class="case-copy" @onclick="CopyId" aria-label="Sao chép mã hồ sơ"><i class="bi bi-copy" aria-hidden="true"></i></button>
+                    <time datetime="@item.CreatedAt.ToString("O")">@DateText(item.CreatedAt)</time>
+                    <span role="status">@copyMessage</span>
+                </div>
+            </div>
+            <button class="btn btn-outline-primary" disabled="@loading" @onclick="Reload"><i class="bi bi-arrow-clockwise" aria-hidden="true"></i> @(loading ? "Đang làm mới…" : "Làm mới trạng thái")</button>
+        </header>
+
+        @if (item.Phase is "Resolved" or "Rejected")
+        {
+            var decision = Latest("AdminDecision");
+            var payment = LatestPayment;
+            var outcome = item.Phase == "Resolved" ? (payment?.Reason == "Resume" ? "Cho phép tiếp tục hợp đồng" : "Hồ sơ đã được giải quyết") : "Hồ sơ đã bị từ chối";
+            <section class="card case-panel case-outcome @ContractCaseVm.PhaseStyle(item.Phase)" aria-labelledby="case-outcome-heading">
+                <div><span class="case-section-icon"><i class="bi bi-flag" aria-hidden="true"></i></span></div>
+                <div>
+                    <h2 id="case-outcome-heading">Kết quả xử lý</h2>
+                    <p class="case-outcome-title">@outcome</p>
+                    @if (decision is not null) { <p class="case-user-text mb-1"><strong>Quyết định Admin:</strong> @decision.Reason</p> }
+                    else if (Latest("Rejected") is { } rejected) { <p class="case-user-text mb-1"><strong>Lý do:</strong> @rejected.Reason</p> }
+                    <p class="mb-0"><strong>Tình trạng Payment:</strong> @PaymentState</p>
+                </div>
+            </section>
+        }
+        else if (item.PaymentError is not null)
+        {
+            <div class="alert alert-warning case-user-text" role="alert"><strong>Payment chưa xử lý được yêu cầu.</strong> @item.PaymentError</div>
+        }
+        else if ((item.Phase is "HoldPending" or "SettlementPending") && feedback is null)
+        {
+            <div class="alert alert-info" role="status">@PaymentState Dùng nút Làm mới trạng thái để kiểm tra kết quả.</div>
+        }
+        @if (feedback is not null) { <div class="alert alert-info" role="status">@feedback</div> }
+
+        <div class="case-overview">
+        <section class="card case-panel" aria-labelledby="case-request-heading">
+            <div class="case-panel-heading"><h2 id="case-request-heading"><i class="bi bi-file-earmark-text" aria-hidden="true"></i> Thông tin yêu cầu</h2></div>
+            <dl class="case-detail-grid">
+                <div><dt>Người yêu cầu</dt><dd>@Party(item, item.OpenedBy)</dd></div>
+                <div><dt>Bên còn lại</dt><dd>@OtherParty</dd></div>
+                <div><dt>Nhóm vấn đề</dt><dd>@TextOrMissing(item.Category)</dd></div>
+                <div><dt>Milestone liên quan</dt><dd>@LinkedMilestone</dd></div>
+                <div><dt>Ngày tạo</dt><dd>@DateText(item.CreatedAt)</dd></div>
+                @if (item.EvidenceDueAt is { } due) { <div><dt>Hạn bổ sung chứng cứ</dt><dd>@DateText(due)</dd></div> }
+                <div class="case-detail-wide"><dt>Lý do</dt><dd class="case-user-text">@TextOrMissing(item.Reason)</dd></div>
+                @if (!string.IsNullOrWhiteSpace(item.Description)) { <div class="case-detail-wide"><dt>Mô tả chi tiết</dt><dd class="case-user-text">@item.Description</dd></div> }
+                <div class="case-detail-wide"><dt>Bằng chứng đính kèm</dt><dd>@if (Evidence.Length > 0) { <a href="#case-evidence-accordion">Xem @Evidence.Length bằng chứng</a> } else { <span>Chưa cung cấp bằng chứng</span> }</dd></div>
+            </dl>
+        </section>
+
+        <section class="card case-panel" aria-labelledby="case-finance-heading">
+            <div class="case-panel-heading"><h2 id="case-finance-heading"><i class="bi bi-wallet2" aria-hidden="true"></i> Tình trạng tài chính</h2><span class="case-scope">@CurrentFundsState</span></div>
+            @if (fundsError)
+            {
+                <div class="alert alert-warning mx-3" role="alert">Chưa tải được số liệu từ Payment. <button class="btn btn-outline-secondary btn-sm" @onclick="Reload">Thử lại</button></div>
+            }
+            <div class="case-stat-grid case-finance-grid">
+                <div class="case-money"><span>Giá trị hợp đồng</span><strong>@Ui.Vnd(item.TotalAmount)</strong></div>
+                <div class="case-money"><span>Tiền ký quỹ đang giữ</span><strong>@Money(EscrowRemaining)</strong>@if (EscrowRemaining == 0) { <small>Không còn tiền ký quỹ đang giữ</small> }</div>
+                <div class="case-money"><span>Tiền đặt cọc đang giữ</span><strong>@Money(DepositRemaining)</strong>@if (DepositRemaining == 0) { <small>Không còn tiền đặt cọc đang giữ</small> }</div>
+                <div class="case-money"><span>Đã giải ngân</span><strong>@Money(ReleasedTotal)</strong><small>@(funds is null ? "Chưa có dữ liệu từ Payment" : ReleasedTotal is null ? "API chưa tách tiền giải ngân và hoàn lại của khoản quyết toán một phần." : "Tổng trước phí nền tảng")</small></div>
+            </div>
+        </section>
+        </div>
+
+        @if (item.Milestones.Count > 0)
+        {
+            <section class="card case-panel" aria-labelledby="case-milestones-heading">
+                <div class="case-panel-heading"><h2 id="case-milestones-heading"><i class="bi bi-list-check" aria-hidden="true"></i> Milestone</h2></div>
+                <div class="case-milestones" role="table" aria-label="Tiền và tiến độ từng milestone">
+                    <div role="row" class="case-milestone-row case-list-header"><div role="columnheader">Milestone</div><div role="columnheader">Giá trị</div><div role="columnheader">Trạng thái</div><div role="columnheader">Đã giải ngân</div><div role="columnheader">Ký quỹ còn giữ</div><div role="columnheader">Tiến độ</div><div role="columnheader">Cập nhật</div></div>
+                    @foreach (var milestone in item.Milestones)
+                    {
+                        var escrow = EscrowFor(milestone.Id);
+                        var lastUpdate = milestone.Updates.OrderByDescending(x => x.CreatedAt).FirstOrDefault();
+                        <div role="row" class="case-milestone-row" @key="milestone.Id">
+                            <div role="cell"><strong>@MilestoneName(milestone)</strong></div>
+                            <div role="cell"><span class="case-mobile-label">Giá trị</span>@Ui.Vnd(milestone.Amount)</div>
+                            <div role="cell"><span class="case-mobile-label">Trạng thái</span>@ContractApiService.StatusText(milestone.Status)@if (escrow is not null) { <small class="case-scope d-block">@FundText(escrow.Status)</small> }</div>
+                            <div role="cell"><span class="case-mobile-label">Đã giải ngân</span>@Money(funds is null ? null : ReleasedGross(escrow))</div>
+                            <div role="cell"><span class="case-mobile-label">Ký quỹ còn giữ</span>@Money(funds is null ? null : escrow?.Remaining ?? 0)</div>
+                            <div role="cell"><span class="case-mobile-label">Tiến độ</span>@(lastUpdate is null ? "—" : $"{lastUpdate.Percent}%")</div>
+                            <div role="cell"><span class="case-mobile-label">Cập nhật</span>@(lastUpdate is null ? "—" : lastUpdate.CreatedAt.ToLocalTime().ToString("dd/MM/yyyy HH:mm"))</div>
+                        </div>
+                    }
+                </div>
+            </section>
+        }
+
+        @if (!loading && error is null && AllowsReview(item))
+        {
+            <AdminCaseDecision Case="item" Funds="funds" OnSaved="OnSaved" />
+        }
+        <section class="card case-panel" id="case-evidence-accordion" aria-labelledby="case-material-heading">
+            <div class="case-panel-heading"><h2 id="case-material-heading"><i class="bi bi-folder2-open" aria-hidden="true"></i> Điều khoản và bằng chứng</h2></div>
+            <details class="case-accordion"><summary>Điều khoản hợp đồng đã ký @if (item.SignedTerms is not null) { <span>v@(item.CurrentVersion)</span> }</summary>
+                @if (ReadJson<SignedDisputeTerms>(item.SignedTerms) is { } terms)
+                {
+                    <dl class="case-detail-grid case-accordion-body">
+                        <div class="case-detail-wide"><dt>Phạm vi</dt><dd class="case-user-text">@TextOrMissing(terms.Scope)</dd></div>
+                        <div class="case-detail-wide"><dt>Đầu ra bàn giao</dt><dd class="case-user-text">@TextOrMissing(terms.Deliverables)</dd></div>
+                        <div class="case-detail-wide"><dt>Tiêu chí nghiệm thu</dt><dd class="case-user-text">@TextOrMissing(terms.AcceptanceCriteria)</dd></div>
+                        <div><dt>Thời hạn</dt><dd>@terms.StartDate?.ToString("dd/MM/yyyy") – @terms.EndDate?.ToString("dd/MM/yyyy")</dd></div>
+                        <div><dt>Giới hạn chỉnh sửa</dt><dd>@terms.RevisionLimit</dd></div>
+                    </dl>
+                }
+                else { <p class="case-accordion-body">Chưa có điều khoản đã ký có thể hiển thị.</p> }
+            </details>
+            <details class="case-accordion"><summary>Các bản nộp công việc <span>@item.Milestones.Sum(m => m.Submissions.Count) bản</span></summary>
+                <div class="case-accordion-body">
+                    @if (!item.Milestones.Any(m => m.Submissions.Count > 0)) { <p class="mb-0">Chưa có bản nộp.</p> }
+                    @foreach (var milestone in item.Milestones)
+                    {
+                        @foreach (var submission in milestone.Submissions.OrderByDescending(x => x.Version))
+                        {
+                            <div class="case-material-item"><strong>@MilestoneName(milestone) · Bản nộp @submission.Version</strong>
+                                @if (submission.SubmittedAt is { } submitted) { <small>@DateText(submitted)</small> }
+                                <p class="case-user-text mb-1">@submission.Note</p>
+                                @if (SafeEvidence(submission.ArtifactUrl)) { <a href="@submission.ArtifactUrl" target="_blank" rel="noopener noreferrer">Mở sản phẩm <i class="bi bi-box-arrow-up-right" aria-hidden="true"></i></a> }
+                            </div>
+                        }
+                    }
+                </div>
+            </details>
+            <details class="case-accordion"><summary>Bằng chứng tranh chấp <span>@Evidence.Length tệp hoặc liên kết</span></summary>
+                <div class="case-accordion-body">
+                    @if (Evidence.Length == 0) { <p class="mb-0">Chưa cung cấp bằng chứng.</p> }
+                    @foreach (var record in Evidence)
+                    {
+                        <div class="case-material-item"><strong>@Actor(item, record)</strong><small>@DateText(record.CreatedAt)</small>
+                            <p class="case-user-text mb-1">@record.Reason</p>
+                            <a href="@record.EvidenceUrl" target="_blank" rel="noopener noreferrer">Mở bằng chứng <i class="bi bi-box-arrow-up-right" aria-hidden="true"></i></a>
+                        </div>
+                    }
+                </div>
+            </details>
+            @if (ReadJson<SettlementPlan>(item.PlanJson) is { Milestones: not null } previous)
+            {
+                <details class="case-accordion"><summary>Phương án đã ghi nhận</summary>
+                    <div class="case-accordion-body">
+                        @foreach (var line in previous.Milestones.Where(line => line is not null))
+                        { <p class="mb-1">@GetMilestone(line.MilestoneId): @Ui.Vnd(line.Payout) trước phí.</p> }
+                        <p class="mb-0">Chuyển cọc cho nhà tuyển dụng: @Ui.Vnd(previous.DepositForfeit).</p>
+                    </div>
+                </details>
+            }
+        </section>
+
+        <section class="card case-panel" aria-labelledby="case-history-heading">
+            <div class="case-panel-heading"><h2 id="case-history-heading"><i class="bi bi-clock-history" aria-hidden="true"></i> Lịch sử xử lý</h2></div>
+            @if (item.Entries.Count == 0) { <p class="case-accordion-body">Chưa có thao tác được ghi nhận.</p> }
+            <ol class="case-timeline">
+                @foreach (var entry in item.Entries.OrderBy(x => x.CreatedAt))
+                {
+                    <li><div class="case-timeline-head"><strong>@entry.Label</strong><time datetime="@entry.CreatedAt.ToString("O")">@DateText(entry.CreatedAt)</time></div>
+                        <p class="case-scope mb-1">@Actor(item, entry)</p>
+                        @if (EntryDetail(entry) is { Length: > 220 } longDetail) { <details><summary>@(longDetail[..200])…</summary><p class="case-user-text mb-1">@longDetail</p></details> }
+                        else { <p class="case-user-text mb-1">@EntryDetail(entry)</p> }
+                        <details class="case-timeline-tech"><summary>Chi tiết kỹ thuật</summary><div>Phiên bản hồ sơ v@(entry.Version)@if (entry.ActorId is Guid actor) { <span> · Mã người thực hiện @actor</span> }</div></details>
+                    </li>
+                }
+            </ol>
+        </section>
+    }
+</div>
+
+@code {
+    [Parameter] public Guid Id { get; set; }
+    private ContractCaseVm? item;
+    private ContractFundSummary? funds;
+    private bool loading, fundsError;
+    private string? error, copyMessage, feedback;
+
+    private ContractCaseEntryVm? Latest(string action) => item?.Entries.Where(x => x.Action == action).OrderByDescending(x => x.CreatedAt).FirstOrDefault();
+    private ContractCaseEntryVm? LatestPayment => item?.Entries.Where(x => x.Action is "PaymentConfirmed" or "PaymentRejected").OrderByDescending(x => x.CreatedAt).FirstOrDefault();
+    private ContractCaseEntryVm[] Evidence => item?.Entries.Where(x => SafeEvidence(x.EvidenceUrl)).OrderBy(x => x.CreatedAt).ToArray() ?? [];
+    private string OtherParty => item!.OpenedBy == item.EmployerId ? Party(item, item.FreelancerId) :
+        item.OpenedBy == item.FreelancerId ? Party(item, item.EmployerId) : "Chưa có thông tin";
+    private string LinkedMilestone => item!.MilestoneId is Guid id ? GetMilestone(id) : "Toàn bộ hợp đồng";
+    private decimal? EscrowRemaining => funds?.Funds.Where(x => x.Kind == FundKind.Escrow).Sum(x => x.Remaining);
+    private decimal? DepositRemaining => funds?.Funds.Where(x => x.Kind == FundKind.Deposit).Sum(x => x.Remaining);
+    private decimal? ReleasedTotal => funds is null || funds.Funds.Any(x => x.Kind == FundKind.Escrow && x.Status == FundStatus.Settled)
+        ? null : funds.Funds.Where(x => x.Kind == FundKind.Escrow).Sum(x => ReleasedGross(x) ?? 0);
+    private string CurrentFundsState => funds switch
+    {
+        { Closed: true } => "Hợp đồng đã quyết toán.",
+        { OnHold: true } => "Đang giữ tiền theo hồ sơ.",
+        not null when funds.Funds.Any(x => x.Remaining > 0) => "Đang giữ các khoản theo hợp đồng.",
+        not null => "Không còn khoản tiền đang giữ.",
+        _ => loading ? "Đang tải số liệu Payment…" : "Chưa có số liệu Payment."
+    };
+    private string PaymentState => item?.PaymentError is not null ? "Payment báo xử lý chưa thành công." : item?.Phase switch
+    {
+        "HoldPending" => "Đang chờ Payment xác nhận giữ tiền.",
+        "SettlementPending" => "Đang chờ Payment xác nhận kết quả.",
+        _ when LatestPayment is { Action: "PaymentConfirmed" } payment => EntryDetail(payment),
+        _ when LatestPayment is { Action: "PaymentRejected" } => "Payment báo xử lý chưa thành công.",
+        _ when funds?.OnHold == true => "Các khoản đang bị giữ theo hồ sơ.",
+        _ => "Chưa có xác nhận Payment cho hồ sơ này."
+    };
+
+    protected override Task OnInitializedAsync() => Reload();
+
+    private async Task Reload()
+    {
+        if (loading) return;
+        loading = true;
+        error = null;
+        fundsError = false;
+        funds = null;
+        feedback = null;
+        try
+        {
+            item = await Api.CaseAsync(Id);
+            try { funds = await Api.FundsAsync(item.ContractId); }
+            catch (Exception) { fundsError = true; }
+        }
+        catch (Exception) { error = "Không tải được hồ sơ. Vui lòng thử lại."; }
+        finally { loading = false; }
+    }
+
+    private void OnSaved(ContractCaseVm updated)
+    {
+        item = updated;
+        feedback = updated.Phase == "AwaitingEvidence" ? "Đã ghi nhận yêu cầu bổ sung chứng cứ."
+            : updated.Phase == "SettlementPending" ? "Quyết định đã được ghi nhận và đang chờ Payment xử lý." : null;
+    }
+
+    private async Task CopyId()
+    {
+        try { await JS.InvokeVoidAsync("navigator.clipboard.writeText", Id.ToString()); copyMessage = "Đã sao chép mã."; }
+        catch (JSException) { copyMessage = Id.ToString(); }
+    }
+
+    private FundItem? EscrowFor(Guid id) => funds?.Funds.FirstOrDefault(x => x.Kind == FundKind.Escrow && x.TargetId == id);
+    private string GetMilestone(Guid id) => item!.Milestones.FirstOrDefault(x => x.Id == id) is { } milestone ? MilestoneName(milestone) : "Milestone chưa có tên";
+    private static string MilestoneName(MilestoneVm milestone) => string.IsNullOrWhiteSpace(milestone.Title) ? "Milestone chưa có tên" : milestone.Title;
+    private static string Money(decimal? amount) => amount is decimal value ? Ui.Vnd(value) : "Chưa có dữ liệu";
+    private static string DateText(DateTimeOffset date) => date.ToLocalTime().ToString("dd/MM/yyyy HH:mm");
+    private static string TextOrMissing(string? value) => string.IsNullOrWhiteSpace(value) ? "Chưa cung cấp" : value;
+}
