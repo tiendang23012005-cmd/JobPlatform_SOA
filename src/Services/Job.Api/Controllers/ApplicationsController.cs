@@ -8,6 +8,7 @@ using Job.Api.Dtos;
 using Job.Api.Enums;
 using Job.Api.Services;
 using Shared.Contracts.Events;
+using Shared.Contracts.Profiles;
 using Shared.Infrastructure.Extensions;
 using Shared.Infrastructure.Outbox;
 using ApplicationEntity = Job.Api.Entities.Application;
@@ -174,6 +175,71 @@ public class ApplicationsController(
 			.ToListAsync(ct);
 
 		return Ok(applications.Select(ToResponse));
+	}
+
+	// =====================================
+	// 3b. EMPLOYER XEM HỒ SƠ ỨNG VIÊN
+	// =====================================
+	[HttpGet("applications/{id:guid}/applicant-profile")]
+	[Authorize(Policy = Policies.EmployerOnly)]
+	public async Task<IActionResult> GetApplicantProfile(
+		Guid id,
+		CancellationToken ct)
+	{
+		var application = await db.Applications
+			.AsNoTracking()
+			.Include(x => x.Job)
+			.FirstOrDefaultAsync(x => x.Id == id, ct);
+
+		// Chỉ chủ tin mới được xem; người khác nhận 404 để không lộ sự tồn tại của đơn.
+		if (application is null ||
+			application.Job.EmployerId != CurrentUserId)
+		{
+			return NotFound(new
+			{
+				error = "Không tìm thấy đơn ứng tuyển."
+			});
+		}
+
+		ApplicantProfileResponse? profile;
+		try
+		{
+			profile = await identity.GetApplicantProfileAsync(
+				application.FreelancerId, ct);
+		}
+		catch (Exception ex) when (
+			ex is HttpRequestException or TaskCanceledException or InvalidOperationException)
+		{
+			return StatusCode(503, new
+			{
+				error = "Tạm thời chưa tải được hồ sơ ứng viên, vui lòng thử lại."
+			});
+		}
+
+		if (profile is null)
+		{
+			return NotFound(new
+			{
+				error = "Ứng viên chưa có hồ sơ."
+			});
+		}
+
+		var jobSkills = application.Job.Skills
+			.Split(new[] { ',', ';', '\n' },
+				StringSplitOptions.RemoveEmptyEntries |
+				StringSplitOptions.TrimEntries)
+			.Distinct(StringComparer.OrdinalIgnoreCase)
+			.ToList();
+		var have = new HashSet<string>(
+			profile.Skills, StringComparer.OrdinalIgnoreCase);
+
+		return Ok(new ApplicantProfileView
+		{
+			Profile = profile,
+			JobSkills = jobSkills,
+			MatchedSkills = jobSkills.Where(have.Contains).ToList(),
+			MissingSkills = jobSkills.Where(x => !have.Contains(x)).ToList()
+		});
 	}
 
 	// =====================================

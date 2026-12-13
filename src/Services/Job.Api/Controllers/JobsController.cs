@@ -288,6 +288,46 @@ public class JobsController(
         return Ok(ToResponse(job));
     }
 
+    // 6b. Tóm tắt tin cho AI/đối chiếu CV (Đợt 2, Đợt 3): tiêu đề, kỹ năng, ngân sách, mô tả
+    [HttpGet("{id:guid}/summary")]
+    [Authorize(Policy = Policies.VerifiedUser)]
+    public async Task<IActionResult> GetSummary(
+        Guid id,
+        CancellationToken ct)
+    {
+        var job = await db.Jobs
+            .AsNoTracking()
+            .FirstOrDefaultAsync(x => x.Id == id, ct);
+
+        if (job is null ||
+            (job.Status != JobStatus.Approved &&
+             !User.IsInRole("Admin") &&
+             job.EmployerId != CurrentUserId))
+        {
+            return NotFound(new
+            {
+                error = "Tin tuyển dụng không khả dụng."
+            });
+        }
+
+        return Ok(new
+        {
+            job.Id,
+            job.Title,
+            Skills = job.Skills
+                .Split(new[] { ',', ';', '\n' },
+                    StringSplitOptions.RemoveEmptyEntries |
+                    StringSplitOptions.TrimEntries)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList(),
+            job.BudgetMin,
+            job.BudgetMax,
+            Description = job.Description.Length > 2000
+                ? job.Description[..2000]
+                : job.Description
+        });
+    }
+
     // 7. Admin xem các tin chờ duyệt
     [HttpGet("pending")]
     [Authorize(Policy = Policies.AdminOnly)]

@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using Shared.Contracts.Profiles;
 
 namespace Identity.Api.Dtos;
 
@@ -17,6 +18,17 @@ public sealed class UpdateProfileRequest
 
     [StringLength(2000, ErrorMessage = "Giới thiệu không được vượt quá 2000 ký tự.")]
     public string? Bio { get; set; }
+
+    /// <summary>null = giữ nguyên danh sách hiện có; có giá trị (kể cả rỗng) = thay thế toàn bộ.</summary>
+    [MaxLength(30, ErrorMessage = "Tối đa 30 mục kinh nghiệm.")]
+    public List<ExperienceDto>? Experiences { get; set; }
+
+    [MaxLength(10, ErrorMessage = "Tối đa 10 mục học vấn.")]
+    public List<EducationDto>? Educations { get; set; }
+
+    /// <summary>Văn bản trích từ CV (chỉ gửi khi vừa tải CV); null = giữ nguyên.</summary>
+    [StringLength(30000)]
+    public string? RawCvText { get; set; }
 }
 
 public sealed class ChangePasswordRequest

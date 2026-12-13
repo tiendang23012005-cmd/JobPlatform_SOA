@@ -4,6 +4,7 @@
 @using Microsoft.AspNetCore.Components
 @using Microsoft.JSInterop
 @using Client.Blazor.Services
+@using Shared.Contracts.Profiles
 
 @attribute [Authorize(Roles = "Employer")]
 
@@ -328,6 +329,110 @@ else
                             Application ID: @application.Id
                         </div>
 
+                        <div class="mb-3">
+                            <button class="btn btn-outline-primary btn-sm"
+                                    disabled="@(loadingProfileId == application.Id)"
+                                    @onclick="() => ToggleProfileAsync(application)">
+                                <i class="bi bi-person-lines-fill me-1"></i>
+                                @(openProfiles.Contains(application.Id) ? "Ẩn hồ sơ" : "Xem hồ sơ")
+                            </button>
+                        </div>
+
+                        @if (openProfiles.Contains(application.Id))
+                        {
+                            var view = profiles.GetValueOrDefault(application.Id);
+                            var perr = profileErrors.GetValueOrDefault(application.Id);
+
+                            <div class="border rounded p-3 mb-3 bg-light">
+                                @if (loadingProfileId == application.Id)
+                                {
+                                    <div class="text-muted"><span class="spinner-border spinner-border-sm me-2"></span>Đang tải hồ sơ...</div>
+                                }
+                                else if (perr is not null)
+                                {
+                                    <div class="text-danger small">@perr</div>
+                                }
+                                else if (view is not null)
+                                {
+                                    var pf = view.Profile;
+                                    <div class="d-flex justify-content-between flex-wrap gap-2 mb-2">
+                                        <div>
+                                            <h5 class="fw-bold mb-1">@(string.IsNullOrWhiteSpace(pf.FullName) ? "Chưa cập nhật tên" : pf.FullName)</h5>
+                                            <div class="small text-muted" style="overflow-wrap:anywhere">
+                                                @pf.Email
+                                                @if (!string.IsNullOrWhiteSpace(pf.Phone)) { <span> · @pf.Phone</span> }
+                                            </div>
+                                        </div>
+                                        <div class="text-end small">
+                                            <div>Kinh nghiệm: <strong>@pf.TotalExperienceYears.ToString("0.#") năm</strong></div>
+                                            <div>Hồ sơ hoàn thiện: <strong>@pf.CompletionPercent%</strong></div>
+                                        </div>
+                                    </div>
+
+                                    @if (view.JobSkills.Count > 0)
+                                    {
+                                        <div class="mb-3">
+                                            <div class="fw-semibold small mb-1">
+                                                Khớp kỹ năng với tin: @view.MatchedSkills.Count/@view.JobSkills.Count
+                                            </div>
+                                            @foreach (var k in view.MatchedSkills) { <span class="badge bg-success me-1 mb-1"><i class="bi bi-check2"></i> @k</span> }
+                                            @foreach (var k in view.MissingSkills) { <span class="badge text-bg-light border me-1 mb-1">Thiếu: @k</span> }
+                                        </div>
+                                    }
+
+                                    @if (!string.IsNullOrWhiteSpace(pf.Bio))
+                                    {
+                                        <div class="mb-3">
+                                            <div class="fw-semibold small mb-1">Giới thiệu</div>
+                                            <div style="white-space:pre-wrap; overflow-wrap:anywhere">@pf.Bio</div>
+                                        </div>
+                                    }
+
+                                    @if (pf.Skills.Count > 0)
+                                    {
+                                        <div class="mb-3">
+                                            <div class="fw-semibold small mb-1">Kỹ năng</div>
+                                            @foreach (var k in pf.Skills) { <span class="badge bg-primary bg-opacity-10 text-primary border me-1 mb-1">@k</span> }
+                                        </div>
+                                    }
+
+                                    @if (pf.Experiences.Count > 0)
+                                    {
+                                        <div class="mb-3">
+                                            <div class="fw-semibold small mb-1">Kinh nghiệm làm việc</div>
+                                            @foreach (var e in pf.Experiences)
+                                            {
+                                                <div class="mb-2">
+                                                    <div class="fw-semibold">@e.Position @(string.IsNullOrWhiteSpace(e.Company) ? "" : "· " + e.Company)</div>
+                                                    <div class="small text-muted">@FmtMonth(e.StartDate) - @(e.IsCurrent ? "Hiện tại" : FmtMonth(e.EndDate))</div>
+                                                    @if (!string.IsNullOrWhiteSpace(e.Description)) { <div class="small" style="white-space:pre-wrap; overflow-wrap:anywhere">@e.Description</div> }
+                                                </div>
+                                            }
+                                        </div>
+                                    }
+
+                                    @if (pf.Educations.Count > 0)
+                                    {
+                                        <div>
+                                            <div class="fw-semibold small mb-1">Học vấn</div>
+                                            @foreach (var e in pf.Educations)
+                                            {
+                                                <div class="mb-1">
+                                                    <span class="fw-semibold">@e.School</span>
+                                                    <span class="small text-muted">@EduInfo(e)</span>
+                                                </div>
+                                            }
+                                        </div>
+                                    }
+
+                                    @if (pf.Experiences.Count == 0 && pf.Educations.Count == 0 && pf.Skills.Count == 0 && string.IsNullOrWhiteSpace(pf.Bio))
+                                    {
+                                        <div class="text-muted small">Ứng viên chưa cập nhật hồ sơ.</div>
+                                    }
+                                }
+                            </div>
+                        }
+
                         @if (application.Status == "Pending")
                         {
                             <div class="d-flex gap-2 flex-wrap">
@@ -440,6 +545,11 @@ else
     private string? error;
     private string? success;
 
+    private readonly Dictionary<Guid, ApplicantProfileView> profiles = new();
+    private readonly Dictionary<Guid, string> profileErrors = new();
+    private readonly HashSet<Guid> openProfiles = new();
+    private Guid? loadingProfileId;
+
     private Guid? rejectingApplicationId;
     private string rejectReason = "";
 
@@ -480,6 +590,9 @@ else
         error = null;
 
         applications.Clear();
+        profiles.Clear();
+        profileErrors.Clear();
+        openProfiles.Clear();
 
         CancelReject();
 
@@ -624,6 +737,48 @@ else
             busy = false;
         }
     }
+
+    private async Task ToggleProfileAsync(ApplicationItem application)
+    {
+        if (!openProfiles.Add(application.Id))
+        {
+            openProfiles.Remove(application.Id);
+            return;
+        }
+
+        if (profiles.ContainsKey(application.Id)) return;
+
+        loadingProfileId = application.Id;
+        profileErrors.Remove(application.Id);
+
+        try
+        {
+            profiles[application.Id] =
+                await JobApi.GetApplicantProfileAsync(application.Id);
+        }
+        catch (Exception ex)
+        {
+            profileErrors[application.Id] = ex.Message;
+        }
+        finally
+        {
+            loadingProfileId = null;
+        }
+    }
+
+    private static string EduInfo(EducationDto e)
+    {
+        var parts = new[] { e.Degree, e.Major }
+            .Where(x => !string.IsNullOrWhiteSpace(x));
+        var years = e.EndYear is null
+            ? ""
+            : (e.StartYear is null ? "" : e.StartYear + "-") + e.EndYear;
+        return string.Join(" · ", parts) +
+            (years.Length > 0 ? " (" + years + ")" : "");
+    }
+
+    private static string FmtMonth(string? yyyyMm) =>
+        yyyyMm is { Length: 7 } ? $"{yyyyMm[5..]}/{yyyyMm[..4]}" : "?";
 
     private void UpdateApplication(ApplicationItem updated)
     {

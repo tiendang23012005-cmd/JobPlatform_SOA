@@ -1,6 +1,7 @@
 ﻿using System.Net.Http.Json;
 using System.Text.Json;
 using System.Globalization;
+using Shared.Contracts.Profiles;
 
 namespace Client.Blazor.Services;
 
@@ -105,6 +106,11 @@ public class JobApiService(HttpClient http)
         Guid jobId)
         => GetAsync<List<ApplicationItem>>(
             $"api/v1/jobs/{jobId}/applications");
+
+    public Task<ApplicantProfileView> GetApplicantProfileAsync(
+        Guid applicationId)
+        => GetAsync<ApplicantProfileView>(
+            $"api/v1/applications/{applicationId}/applicant-profile");
 
     public Task<ApplicationItem> AcceptAsync(Guid id)
         => SendAsync<ApplicationItem>(

@@ -29,6 +29,7 @@ public class Profile
     public string? Phone { get; set; }
     public string? Skills { get; set; }
     public string? Bio { get; set; }
+    public string? RawCvText { get; set; }
 }
 
 public class EmailOtp
@@ -40,4 +41,36 @@ public class EmailOtp
     public int FailedCount { get; set; }
     public bool IsUsed { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}
+
+public class UserSkill
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid UserId { get; set; }
+    public string Name { get; set; } = "";
+}
+
+public class UserExperience
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid UserId { get; set; }
+    public int SortOrder { get; set; }
+    public string Company { get; set; } = "";
+    public string Position { get; set; } = "";
+    public string? StartDate { get; set; }   // yyyy-MM
+    public string? EndDate { get; set; }     // yyyy-MM
+    public bool IsCurrent { get; set; }
+    public string? Description { get; set; }
+}
+
+public class UserEducation
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid UserId { get; set; }
+    public int SortOrder { get; set; }
+    public string School { get; set; } = "";
+    public string? Major { get; set; }
+    public string? Degree { get; set; }
+    public int? StartYear { get; set; }
+    public int? EndYear { get; set; }
 }

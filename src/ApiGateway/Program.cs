@@ -17,20 +17,28 @@ builder.Services.AddCors(o => o.AddPolicy("blazor", p => p
 // BR-19: người dùng có JWT hợp lệ được giới hạn theo tài khoản, khách theo IP kết nối.
 var permitLimit = Math.Max(1, builder.Configuration.GetValue("RateLimiting:PermitLimit", 100));
 var windowSeconds = Math.Max(1, builder.Configuration.GetValue("RateLimiting:WindowSeconds", 60));
+// Nhóm /api/v1/cv/* (gọi AI, tốn chi phí) có hạn mức riêng, tính độc lập với hạn mức chung.
+var cvPermitLimit = Math.Max(1, builder.Configuration.GetValue("RateLimiting:Cv:PermitLimit", 10));
+var cvWindowSeconds = Math.Max(1, builder.Configuration.GetValue("RateLimiting:Cv:WindowSeconds", 60));
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-    options.AddPolicy("api", context => RateLimitPartition.GetFixedWindowLimiter(
-        partitionKey: context.User.Identity?.IsAuthenticated == true &&
+    options.AddPolicy("api", context =>
+    {
+        var isCv = context.Request.Path.StartsWithSegments("/api/v1/cv");
+        var who = context.User.Identity?.IsAuthenticated == true &&
             Guid.TryParse(context.User.FindFirst("sub")?.Value, out var userId) && userId != Guid.Empty
-                ? $"user:{userId:D}" : $"ip:{context.Connection.RemoteIpAddress?.ToString() ?? "unknown"}",
-        factory: _ => new FixedWindowRateLimiterOptions
-        {
-            PermitLimit = permitLimit,
-            Window = TimeSpan.FromSeconds(windowSeconds),
-            QueueLimit = 0,
-            AutoReplenishment = true
-        }));
+                ? $"user:{userId:D}" : $"ip:{context.Connection.RemoteIpAddress?.ToString() ?? "unknown"}";
+        return RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: isCv ? $"cv:{who}" : who,
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = isCv ? cvPermitLimit : permitLimit,
+                Window = TimeSpan.FromSeconds(isCv ? cvWindowSeconds : windowSeconds),
+                QueueLimit = 0,
+                AutoReplenishment = true
+            });
+    });
     options.OnRejected = async (context, ct) =>
     {
         var http = context.HttpContext;
