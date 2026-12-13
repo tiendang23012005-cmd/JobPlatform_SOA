@@ -52,6 +52,10 @@ services:
       RabbitMq__User: "${RABBITMQ_USER:?Set RABBITMQ_USER in .env}"
       RabbitMq__Password: "${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env}"
       InternalApi__Key: "${INTERNAL_API_KEY:?Set INTERNAL_API_KEY in .env}"
+      AI__Provider: "${AI__Provider:-Mock}"
+      AI__ApiKey: "${AI__ApiKey:-}"
+      AI__Model: "${AI__Model:-gemini-3.5-flash-lite}"
+      AI__TimeoutSeconds: "${AI__TimeoutSeconds:-15}"
     ports: ["5001:8080"]
 
   job-api:
@@ -69,6 +73,7 @@ services:
       RabbitMq__User: "${RABBITMQ_USER:?Set RABBITMQ_USER in .env}"
       RabbitMq__Password: "${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env}"
       Services__Identity: "http://identity-api:8080/"
+      InternalApi__Key: "${INTERNAL_API_KEY:?Set INTERNAL_API_KEY in .env}"
     ports: ["5002:8080"]
 
   contract-api:

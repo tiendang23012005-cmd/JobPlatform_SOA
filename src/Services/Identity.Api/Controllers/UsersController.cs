@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Shared.Contracts.Constants;
 using Shared.Contracts.Events;
+using Shared.Contracts.Profiles;
 using Shared.Infrastructure.Extensions;
 using Shared.Infrastructure.Outbox;
 
@@ -33,6 +34,7 @@ public class UsersController(
         if (user is null)
             return NotFound(new { error = "Không tìm thấy tài khoản." });
 
+        var (exps, edus) = await ProfileData.LoadAsync(db, id);
         return Ok(new
         {
             user.Id,
@@ -43,7 +45,10 @@ public class UsersController(
             FullName = user.Profile?.FullName,
             Phone = user.Profile?.Phone,
             Skills = user.Profile?.Skills,
-            Bio = user.Profile?.Bio
+            Bio = user.Profile?.Bio,
+            Experiences = exps,
+            Educations = edus,
+            HasCv = !string.IsNullOrEmpty(user.Profile?.RawCvText)
         });
     }
 
@@ -63,8 +68,52 @@ public class UsersController(
 
         user.Profile.FullName = request.FullName.Trim();
         user.Profile.Phone = NormalizeOptional(request.Phone);
-        user.Profile.Skills = NormalizeOptional(request.Skills);
         user.Profile.Bio = NormalizeOptional(request.Bio);
+        if (request.RawCvText is not null) user.Profile.RawCvText = NormalizeOptional(request.RawCvText);
+
+        // Kỹ năng chuẩn hóa: Profile.Skills (chuỗi, giữ tương thích) + bảng UserSkills.
+        var skillNames = ProfileChecklist.SplitSkills(request.Skills);
+        user.Profile.Skills = skillNames.Count == 0 ? null : string.Join(", ", skillNames);
+        db.UserSkills.RemoveRange(await db.UserSkills.Where(x => x.UserId == id).ToListAsync());
+        db.UserSkills.AddRange(skillNames.Select(n => new UserSkill { UserId = id, Name = n }));
+
+        if (request.Experiences is not null)
+        {
+            var rows = request.Experiences
+                .Where(e => !string.IsNullOrWhiteSpace(e.Company) || !string.IsNullOrWhiteSpace(e.Position) || !string.IsNullOrWhiteSpace(e.Description))
+                .Select(e => { if (e.IsCurrent) e.EndDate = null; return e; }).ToList();
+            var bad = rows.FindIndex(e => e.StartDate is not null && e.EndDate is not null &&
+                string.CompareOrdinal(e.EndDate, e.StartDate) < 0);
+            if (bad >= 0)
+                return BadRequest(new { error = $"Kinh nghiệm #{bad + 1}: ngày kết thúc phải sau ngày bắt đầu." });
+            db.UserExperiences.RemoveRange(await db.UserExperiences.Where(x => x.UserId == id).ToListAsync());
+            db.UserExperiences.AddRange(rows.Select((e, i) => new UserExperience
+            {
+                UserId = id, SortOrder = i, Company = e.Company.Trim(), Position = e.Position.Trim(),
+                StartDate = e.StartDate, EndDate = e.EndDate, IsCurrent = e.IsCurrent,
+                Description = NormalizeOptional(e.Description)
+            }));
+        }
+        if (request.Educations is not null)
+        {
+            var rows = request.Educations.Where(e => !string.IsNullOrWhiteSpace(e.School)).ToList();
+            var bad = rows.FindIndex(e => e.StartYear is not null && e.EndYear is not null && e.EndYear < e.StartYear);
+            if (bad >= 0)
+                return BadRequest(new { error = $"Học vấn #{bad + 1}: năm kết thúc phải sau năm bắt đầu." });
+            db.UserEducations.RemoveRange(await db.UserEducations.Where(x => x.UserId == id).ToListAsync());
+            db.UserEducations.AddRange(rows.Select((e, i) => new UserEducation
+            {
+                UserId = id, SortOrder = i, School = e.School.Trim(), Major = NormalizeOptional(e.Major),
+                Degree = NormalizeOptional(e.Degree), StartYear = e.StartYear, EndYear = e.EndYear
+            }));
+        }
+
+        var saved = await ProfileData.LoadAsync(db, id);
+        var exps = request.Experiences ?? saved.Exps;
+        var edus = request.Educations ?? saved.Edus;
+        var completion = ProfileChecklist.Build(user.Profile.FullName, user.Profile.Phone, user.Profile.Bio,
+            user.Profile.Skills, exps, edus).CompletionPercent;
+        db.AddOutbox(new ProfileUpdatedEvent(id, skillNames.Count, exps.Count, edus.Count, completion));
         await db.SaveChangesAsync();
 
         return Ok(new
@@ -77,8 +126,32 @@ public class UsersController(
             user.Profile.FullName,
             user.Profile.Phone,
             user.Profile.Skills,
-            user.Profile.Bio
+            user.Profile.Bio,
+            CompletionPercent = completion
         });
+    }
+
+    // Tóm tắt hồ sơ cho Job Service / AI: chính chủ, Admin, hoặc gọi nội bộ có X-Internal-Api-Key.
+    [HttpGet("{id:guid}/profile-summary")]
+    [AllowAnonymous]
+    public async Task<IActionResult> ProfileSummary(Guid id, CancellationToken ct)
+    {
+        if (!HasInternalKey())
+        {
+            if (User.Identity?.IsAuthenticated != true)
+                return Unauthorized(new { error = "Cần đăng nhập." });
+            if (CurrentUserId() != id && !User.IsInRole(Roles.Admin))
+                return StatusCode(StatusCodes.Status403Forbidden, new { error = "Bạn không có quyền xem hồ sơ này." });
+        }
+        var profile = await db.Profiles.AsNoTracking().FirstOrDefaultAsync(x => x.UserId == id, ct);
+        if (profile is null)
+            return NotFound(new { error = "Không tìm thấy hồ sơ." });
+        var skills = await db.UserSkills.AsNoTracking().Where(x => x.UserId == id).Select(x => x.Name).OrderBy(x => x).ToListAsync(ct);
+        var (exps, edus) = await ProfileData.LoadAsync(db, id, ct);
+        var completion = ProfileChecklist.Build(profile.FullName, profile.Phone, profile.Bio, profile.Skills, exps, edus).CompletionPercent;
+        return Ok(new ProfileSummaryResponse(id, profile.FullName, skills,
+            ProfileChecklist.TotalExperienceYears(exps, DateTime.UtcNow), exps.Count,
+            edus.Select(e => new ProfileSummaryEducation(e.School, e.Major, e.Degree, e.EndYear)).ToList(), completion));
     }
 
     [HttpPut("me/password")]
@@ -216,6 +289,33 @@ public class UsersController(
         if (!HasInternalKey()) return Unauthorized();
         return Ok(await db.Users.Where(x => x.Role == Roles.Admin && x.Status == UserStatus.Active)
             .Select(x => x.Id).ToListAsync(ct));
+    }
+
+    // Job Service gọi (kèm X-Internal-Api-Key) sau khi đã kiểm tra nhà tuyển dụng sở hữu tin mà ứng viên nộp đơn.
+    [HttpGet("internal/{id:guid}/applicant-profile")]
+    [AllowAnonymous]
+    public async Task<IActionResult> InternalApplicantProfile(Guid id, CancellationToken ct)
+    {
+        if (!HasInternalKey()) return Unauthorized();
+        var user = await db.Users.AsNoTracking().Include(x => x.Profile)
+            .FirstOrDefaultAsync(x => x.Id == id && x.Role == Roles.Freelancer, ct);
+        if (user is null) return NotFound(new { error = "Không tìm thấy hồ sơ ứng viên." });
+
+        var p = user.Profile;
+        var (exps, edus) = await ProfileData.LoadAsync(db, id, ct);
+        return Ok(new ApplicantProfileResponse
+        {
+            UserId = id,
+            FullName = p?.FullName ?? "",
+            Email = user.Email,
+            Phone = p?.Phone,
+            Bio = p?.Bio,
+            Skills = ProfileChecklist.SplitSkills(p?.Skills),
+            TotalExperienceYears = ProfileChecklist.TotalExperienceYears(exps, DateTime.UtcNow),
+            Experiences = exps,
+            Educations = edus,
+            CompletionPercent = ProfileChecklist.Build(p?.FullName, p?.Phone, p?.Bio, p?.Skills, exps, edus).CompletionPercent
+        });
     }
 
     [HttpGet("internal/{id:guid}/status")]

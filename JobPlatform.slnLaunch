@@ -1,0 +1,43 @@
+[
+  {
+    "Name": "New Profile",
+    "Projects": [
+      {
+        "Path": "src\\ApiGateway\\ApiGateway.csproj",
+        "Action": "Start"
+      },
+      {
+        "Path": "src\\Services\\Contract.Api\\Contract.Api.csproj",
+        "Action": "Start"
+      },
+      {
+        "Path": "src\\Services\\Identity.Api\\Identity.Api.csproj",
+        "Action": "Start"
+      },
+      {
+        "Path": "src\\Services\\Job.Api\\Job.Api.csproj",
+        "Action": "Start"
+      },
+      {
+        "Path": "src\\Services\\Notification.Api\\Notification.Api.csproj",
+        "Action": "Start"
+      },
+      {
+        "Path": "src\\Services\\Payment.Api\\Payment.Api.csproj",
+        "Action": "Start"
+      },
+      {
+        "Path": "src\\Shared.Contracts\\Shared.Contracts.csproj",
+        "Action": "Start"
+      },
+      {
+        "Path": "src\\Client.Blazor\\Client.Blazor.csproj",
+        "Action": "Start"
+      },
+      {
+        "Path": "src\\Shared.Infrastructure\\Shared.Infrastructure.csproj",
+        "Action": "Start"
+      }
+    ]
+  }
+]

@@ -2,6 +2,7 @@ using Identity.Api.Data;
 using Identity.Api.Services;
 using Microsoft.EntityFrameworkCore;
 using Shared.Contracts.Constants;
+using Shared.Infrastructure.Ai;
 using Shared.Infrastructure.Extensions;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -15,6 +16,7 @@ builder.Services.AddHealthChecks().AddDbContextCheck<IdentityDbContext>();
 builder.Services.AddJobPlatformAuth(builder.Configuration);
 builder.Services.AddSingleton<JwtTokenService>();
 builder.Services.AddRabbitMq(builder.Configuration);
+builder.Services.AddAiClient(builder.Configuration);
 builder.Services.AddOutboxPublisher<IdentityDbContext>();
 
 var app = builder.Build();
