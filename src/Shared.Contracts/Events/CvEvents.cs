@@ -1,5 +1,10 @@
 namespace Shared.Contracts.Events;
 
+public sealed record CvReviewedEvent(Guid UserId, Guid? JobId, string Mode) : IntegrationEvent
+{
+    public override string EventType => "CvReviewed";
+}
+
 /// <summary>Phát khi Freelancer tải CV lên để trích xuất bản nháp (không chứa nội dung CV). SchemaVersion = 1.</summary>
 public sealed record CvParsedEvent(Guid UserId, string FileType, int TextLength, bool AiUsed) : IntegrationEvent
 {

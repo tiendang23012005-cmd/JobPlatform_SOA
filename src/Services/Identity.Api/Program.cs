@@ -1,6 +1,8 @@
 using Identity.Api.Data;
 using Identity.Api.Services;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Http.Resilience;
+using Polly;
 using Shared.Contracts.Constants;
 using Shared.Infrastructure.Ai;
 using Shared.Infrastructure.Extensions;
@@ -17,6 +19,31 @@ builder.Services.AddJobPlatformAuth(builder.Configuration);
 builder.Services.AddSingleton<JwtTokenService>();
 builder.Services.AddRabbitMq(builder.Configuration);
 builder.Services.AddAiClient(builder.Configuration);
+builder.Services.AddOptions<CvAiOptions>().BindConfiguration("AI:CvReview")
+    .Validate(o => o.ReviewsPerDay is >= 1 and <= 100 && o.ChatsPerDay is >= 1 and <= 100, "Hạn mức CV phải từ 1 đến 100 lượt.")
+    .ValidateOnStart();
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<CvAiQuota>();
+builder.Services.AddScoped<CvFeedback>();
+builder.Services.AddHttpClient<CvJobClient>(http =>
+{
+    var address = builder.Configuration["Services:Job"];
+    if (Uri.TryCreate(address, UriKind.Absolute, out var url) && url.Scheme is "http" or "https")
+        http.BaseAddress = url;
+    http.Timeout = TimeSpan.FromSeconds(6);
+})
+.ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
+.RedactLoggedHeaders(["Authorization"])
+.AddResilienceHandler("cv-job-summary", pipeline =>
+{
+    pipeline.AddRetry(new HttpRetryStrategyOptions { MaxRetryAttempts = 1, Delay = TimeSpan.FromMilliseconds(200) });
+    pipeline.AddCircuitBreaker(new HttpCircuitBreakerStrategyOptions
+    {
+        MinimumThroughput = 4, SamplingDuration = TimeSpan.FromSeconds(20),
+        BreakDuration = TimeSpan.FromSeconds(15), FailureRatio = 0.5
+    });
+    pipeline.AddTimeout(TimeSpan.FromSeconds(2));
+});
 builder.Services.AddOutboxPublisher<IdentityDbContext>();
 
 var app = builder.Build();

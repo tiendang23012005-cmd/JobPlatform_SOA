@@ -56,6 +56,9 @@ services:
       AI__ApiKey: "${AI__ApiKey:-}"
       AI__Model: "${AI__Model:-gemini-3.5-flash-lite}"
       AI__TimeoutSeconds: "${AI__TimeoutSeconds:-15}"
+      AI__CvReview__ReviewsPerDay: "${AI__CvReview__ReviewsPerDay:-5}"
+      AI__CvReview__ChatsPerDay: "${AI__CvReview__ChatsPerDay:-15}"
+      Services__Job: "http://job-api:8080/"
     ports: ["5001:8080"]
 
   job-api:

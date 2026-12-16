@@ -1,0 +1,219 @@
+@using Shared.Contracts.Profiles
+@using System.Net
+@using System.Text.Json
+@implements IDisposable
+@inject HttpClient Http
+@inject IJSRuntime JS
+
+<section class="cv-review card mb-3" aria-label="Đánh giá CV bằng AI">
+    <div class="card-body">
+        <div class="cv-heading">
+            <span class="cv-icon"><i class="bi bi-stars" aria-hidden="true"></i></span>
+            <div><h2>@(JobId.HasValue ? "Đối chiếu CV với công việc" : "Đánh giá CV bằng AI")</h2>
+                <p>Đánh giá dựa trên hồ sơ bạn đã lưu.</p></div>
+        </div>
+        <button type="button" class="btn btn-primary btn-sm" data-cv="review" disabled="@reviewing" @onclick="ReviewAsync">
+            @(JobId.HasValue ? "Đánh giá CV của tôi cho tin này" : "Đánh giá CV")
+        </button>
+        @if (reviewing) { <p class="cv-status" role="status">Đang đánh giá hồ sơ…</p> }
+        @if (reviewError is not null) { <p class="cv-error" role="alert">@reviewError</p> }
+        @if (review is { } result)
+        {
+            <div class="cv-result" data-cv="result">
+                <div class="cv-score"><div><small>Điểm CV tổng thể</small><strong>@result.OverallScore<span>/100</span></strong></div>
+                    <p>@ModeText(result.Mode)<br />Còn @result.Remaining lượt đánh giá hôm nay</p>
+                </div>
+                <dl class="cv-criteria">
+                    @foreach (var (label, score) in Criteria(result))
+                    {
+                        <div><dt>@label</dt><dd>@score/100</dd></div>
+                    }
+                </dl>
+                @if (result.JobComparison is { } comparison)
+                {
+                    <section class="cv-match" aria-label="Kết quả đối chiếu" data-job-id="@comparison.JobId">
+                        <h3>@comparison.JobTitle</h3><p>@comparison.OverallAssessment</p>
+                        <div class="cv-columns">
+                            <div><h4>Kỹ năng phù hợp</h4>@Items(comparison.MatchedSkills, "Chưa có kỹ năng trùng khớp.")</div>
+                            <div><h4>Kỹ năng còn thiếu</h4>@Items(comparison.MissingSkills, "Không có mục cần bổ sung theo yêu cầu đã liệt kê.")</div>
+                        </div>
+                        @if (comparison.RelevantStrengths.Count > 0) { @Items(comparison.RelevantStrengths, "") }
+                        <a href="profile">Mở hồ sơ của tôi</a>
+                    </section>
+                }
+                <details open><summary>Điểm mạnh</summary>@Items(result.Strengths, "Chưa đủ thông tin để ghi nhận điểm mạnh.")</details>
+                <details open><summary>Điểm cần cải thiện</summary>@Items(result.Weaknesses, "Chưa phát hiện mục cần cải thiện theo tiêu chí hiện tại.")</details>
+                <details><summary>Thông tin còn thiếu</summary>@Items(result.MissingInformation, "Hồ sơ đã có đủ các mục được kiểm tra.")</details>
+                <details open><summary>Gợi ý cải thiện CV</summary>
+                    @Items(result.JobComparison?.ImprovementSuggestions ?? result.Suggestions, "")
+                    <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="CopyAsync">Sao chép gợi ý</button>
+                    @if (copyStatus is not null) { <small class="ms-2" role="status">@copyStatus</small> }
+                </details>
+            </div>
+        }
+    </div>
+</section>
+
+@if (!JobId.HasValue)
+{
+    @if (chatOpen)
+    {
+        <aside class="cv-chat card" aria-labelledby="cv-chat-title" @onkeydown="OnChatKey">
+            <header><div><h2 id="cv-chat-title">Trợ lý CV AI</h2>@if (chatMode is not null) { <small>@ModeText(chatMode)</small> }</div>
+                <button type="button" class="btn-close" aria-label="Đóng trò chuyện" @onclick="ToggleChat"></button></header>
+            <div class="cv-dialog-body">
+                @if (messages.Count == 0)
+                {
+                    <p>Hỏi về cách trình bày hồ sơ và kinh nghiệm đã lưu.</p>
+                    <div class="cv-quick">
+                        @foreach (var quick in QuickQuestions)
+                        {
+                            <button type="button" class="btn btn-outline-primary btn-sm" disabled="@chatting" @onclick="() => SetQuestion(quick)">@quick</button>
+                        }
+                    </div>
+                }
+                <div role="log" aria-live="polite">
+                    @foreach (var turn in messages)
+                    {
+                        <div class="cv-message @(turn.Role == "user" ? "cv-user" : "cv-assistant")">
+                            <strong>@(turn.Role == "user" ? "Bạn" : "Trợ lý CV")</strong>
+                            <p>@turn.Text</p>
+                        </div>
+                    }
+                </div>
+                @if (chatting) { <p class="cv-status" role="status">Đang chuẩn bị câu trả lời…</p> }
+                @if (chatError is not null) { <p class="cv-error" role="alert">@chatError</p> }
+            </div>
+            <form class="cv-chat-form" @onsubmit="SendAsync" @onsubmit:preventDefault>
+                <label class="visually-hidden" for="cv-question">Câu hỏi về CV</label>
+                <input id="cv-question" @ref="chatInput" class="form-control" @bind="question" @bind:event="oninput"
+                       maxlength="@CvChatLimits.QuestionLength" placeholder="Nhập câu hỏi về CV" disabled="@chatting" />
+                <button type="submit" class="btn btn-primary" disabled="@(chatting || string.IsNullOrWhiteSpace(question))">Gửi</button>
+                <div class="cv-chat-actions">
+                    <button type="button" class="btn btn-link btn-sm" disabled="@(chatting || messages.Count == 0 && chatError is null && question.Length == 0)" @onclick="Clear">Xóa cuộc trò chuyện</button>
+                    @if (chatRemaining is int left) { <small>Còn @left lượt chat</small> }
+                </div>
+            </form>
+        </aside>
+    }
+    else
+    {
+        <button type="button" class="btn btn-primary cv-launcher" @ref="launcher" @onclick="ToggleChat"><i class="bi bi-chat-dots" aria-hidden="true"></i> Trợ lý CV AI</button>
+    }
+}
+
+@code {
+    [Parameter] public Guid? JobId { get; set; }
+
+    private static readonly string[] QuickQuestions = ["CV còn thiếu gì?", "Cải thiện phần giới thiệu", "Gợi ý mô tả kinh nghiệm"];
+    private readonly CancellationTokenSource lifetime = new();
+    private readonly List<CvChatMessage> messages = [];
+    private CvReviewResult? review;
+    private string question = "";
+    private string? reviewError, chatError, copyStatus, chatMode;
+    private int? chatRemaining;
+    private bool reviewing, chatting, chatOpen, focusInput, focusLauncher, disposed;
+    private ElementReference chatInput, launcher;
+
+    private static (string, int)[] Criteria(CvReviewResult result) =>
+    [
+        ("Đầy đủ", result.CompletenessScore), ("Rõ ràng", result.ClarityScore),
+        ("Kỹ năng", result.SkillsScore), ("Thành tích", result.AchievementsScore)
+    ];
+
+    private static RenderFragment Items(IReadOnlyList<string> items, string empty) => @<div>
+        @if (items.Count == 0) { <p class="cv-empty">@empty</p> }
+        else { <ul>@foreach (var item in items) { <li>@item</li> }</ul> }
+    </div>;
+
+    private async Task ReviewAsync()
+    {
+        if (reviewing || disposed) return;
+        reviewing = true;
+        review = null;
+        reviewError = copyStatus = null;
+        try { (review, reviewError) = await SendAsync<CvReviewResult>("review", new CvReviewRequest(JobId)); }
+        finally { reviewing = false; }
+    }
+
+    private async Task SendAsync()
+    {
+        var text = question.Trim();
+        if (chatting || disposed || text.Length is 0 or > CvChatLimits.QuestionLength) return;
+        chatting = true;
+        chatError = null;
+        try
+        {
+            var recent = messages.TakeLast(CvChatLimits.HistoryCount).ToList();
+            while (recent.Sum(m => m.Text.Length) > CvChatLimits.HistoryLength) recent.RemoveRange(0, 2);
+            var (result, error) = await SendAsync<CvChatResult>("chat", new CvChatRequest(text, recent));
+            if (disposed) return;
+            chatError = error;
+            if (result is null) return;
+            messages.Add(new("user", text));
+            messages.Add(new("assistant", result.Answer));
+            if (messages.Count > CvChatLimits.HistoryCount) messages.RemoveRange(0, 2);
+            question = "";
+            chatMode = result.Mode;
+            chatRemaining = result.Remaining;
+        }
+        finally { chatting = false; focusInput = chatOpen && !disposed; }
+    }
+
+    private async Task<(T? Result, string? Error)> SendAsync<T>(string path, object request) where T : class
+    {
+        try
+        {
+            var token = lifetime.Token;
+            using var response = await Http.PostAsJsonAsync($"api/v1/cv/{path}", request, token);
+            if (response.IsSuccessStatusCode)
+                return (await response.Content.ReadFromJsonAsync<T>(cancellationToken: token), null);
+            if (response.StatusCode == HttpStatusCode.Unauthorized) return (null, "Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.");
+            if (response.StatusCode == HttpStatusCode.Forbidden) return (null, "Tính năng dành cho Freelancer đã xác minh.");
+            var error = await AuthService.ReadError(response);
+            if (response.StatusCode == HttpStatusCode.TooManyRequests && response.Headers.RetryAfter?.Delta is { } wait && wait.TotalSeconds <= 60)
+                error += $" Thử lại sau {Math.Max(1, Math.Ceiling(wait.TotalSeconds)):0} giây.";
+            return (null, error);
+        }
+        catch (OperationCanceledException) when (disposed) { return (null, null); }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or OperationCanceledException)
+        { return (null, "Chưa kết nối được trợ lý CV. Bạn có thể thử lại."); }
+    }
+
+    private static string ModeText(string mode) => mode == "Mock" ? "Đang sử dụng chế độ AI mô phỏng." : "AI Gemini";
+
+    private async Task CopyAsync()
+    {
+        if (review is null) return;
+        try
+        {
+            await JS.InvokeVoidAsync("navigator.clipboard.writeText", string.Join("\n", review.Suggestions));
+            copyStatus = "Đã sao chép.";
+        }
+        catch (JSException) { copyStatus = "Không sao chép được. Bạn có thể chọn và sao chép nội dung."; }
+    }
+
+    private void ToggleChat() { chatOpen = !chatOpen; focusInput = chatOpen; focusLauncher = !chatOpen; }
+    private void OnChatKey(KeyboardEventArgs key) { if (key.Key == "Escape") ToggleChat(); }
+    private void SetQuestion(string text) { question = text; focusInput = true; }
+    private void Clear() { messages.Clear(); question = ""; chatError = null; focusInput = true; }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (focusLauncher && !chatOpen)
+        {
+            focusLauncher = false;
+            await launcher.FocusAsync();
+        }
+        if (!focusInput || !chatOpen || chatting) return;
+        focusInput = false;
+        await chatInput.FocusAsync();
+    }
+
+    public void Dispose()
+    {
+        disposed = true;
+        lifetime.Cancel();
+        lifetime.Dispose();
+    }
+}

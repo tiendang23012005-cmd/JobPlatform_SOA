@@ -26,6 +26,11 @@ using Payment.Api.Services;
 using Shared.Contracts.Events;
 using Shared.Contracts.Payments;
 
+if (args.Contains("--cv-reviewer"))
+{
+    await CvReviewerChecks.RunAsync();
+    return;
+}
 if (args.Contains("--notifications"))
 {
     await NotificationChecks.RunAsync();
