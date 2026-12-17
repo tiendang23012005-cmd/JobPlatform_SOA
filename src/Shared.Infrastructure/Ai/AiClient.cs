@@ -34,8 +34,50 @@ public interface IAiClient
 
 public sealed class MockAiClient : IAiClient
 {
-    public Task<string> GenerateJsonAsync(string kind, string systemInstruction, string userContent, CancellationToken ct = default) =>
-        Task.FromResult(kind == "cv-extract" ? CvSample : "{}");
+    public async Task<string> GenerateJsonAsync(string kind, string systemInstruction, string userContent, CancellationToken ct = default)
+    {
+        if (kind == "cv-extract") return CvSample;
+        if (kind == "cv-mock-invalid") return "{";
+        if (kind == "cv-mock-timeout")
+        {
+            await Task.Delay(350, ct);
+            throw new AiUnavailableException("Hết thời gian chờ phản hồi Mock.");
+        }
+        if (kind is not ("cv-review" or "cv-chat")) return "{}";
+
+        using var input = JsonDocument.Parse(userContent);
+        var context = input.RootElement;
+        var preferred = context.GetProperty("preferred").EnumerateArray().Select(x => x.GetString()!).ToArray();
+        if (kind == "cv-review") return JsonSerializer.Serialize(new { actions = preferred.Take(3) });
+
+        var question = context.GetProperty("question").GetString()!;
+        var previous = context.GetProperty("history").EnumerateArray()
+            .Where(turn => turn.GetProperty("Role").GetString() == "user")
+            .Select(turn => turn.GetProperty("Text").GetString()!).Reverse();
+        var action = ChatTopic(question);
+        if (action is null && new[] { "ví dụ", "nữa", "tiếp", "thêm", "cụ thể", "ngắn", "chi tiết" }
+            .Any(word => question.Contains(word, StringComparison.OrdinalIgnoreCase)))
+            action = previous.Select(ChatTopic).FirstOrDefault(topic => topic is not null);
+
+        if (question.Contains("ví dụ", StringComparison.OrdinalIgnoreCase) && action is "intro" or "experience")
+            action += "-example";
+        if (action is not null) return JsonSerializer.Serialize(new { actions = new[] { action } });
+        return question.Contains("CV", StringComparison.OrdinalIgnoreCase) || question.Contains("hồ sơ", StringComparison.OrdinalIgnoreCase)
+            ? JsonSerializer.Serialize(new { actions = preferred.Take(2) })
+            : JsonSerializer.Serialize(new { actions = new[] { "scope" } });
+    }
+
+    private static string? ChatTopic(string text)
+    {
+        if (text.Contains("giới thiệu", StringComparison.OrdinalIgnoreCase)) return "intro";
+        if (text.Contains("kỹ năng", StringComparison.OrdinalIgnoreCase)) return "skills";
+        if (text.Contains("kết quả", StringComparison.OrdinalIgnoreCase) ||
+            text.Contains("thành tích", StringComparison.OrdinalIgnoreCase)) return "results";
+        if (text.Contains("kinh nghiệm", StringComparison.OrdinalIgnoreCase) ||
+            text.Contains("dự án", StringComparison.OrdinalIgnoreCase)) return "experience";
+        if (text.Contains("học vấn", StringComparison.OrdinalIgnoreCase)) return "education";
+        return null;
+    }
 
     private const string CvSample = """
     {"fullName":"Nguyễn Văn Mẫu","phone":"0901234567",
@@ -105,7 +147,7 @@ public static class AiExtensions
         {
             c.BaseAddress = new Uri("https://generativelanguage.googleapis.com/");
             c.Timeout = Timeout.InfiniteTimeSpan; // timeout do pipeline Polly quản lý
-        }).AddResilienceHandler("gemini", b =>
+        }).RedactLoggedHeaders(["x-goog-api-key"]).AddResilienceHandler("gemini", b =>
         {
             b.AddRetry(new HttpRetryStrategyOptions { MaxRetryAttempts = 1, Delay = TimeSpan.FromMilliseconds(500), BackoffType = DelayBackoffType.Constant });
             b.AddCircuitBreaker(new HttpCircuitBreakerStrategyOptions

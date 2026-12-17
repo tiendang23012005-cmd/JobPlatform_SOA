@@ -359,6 +359,13 @@ else
 
             </p>
 
+            <AuthorizeView Roles="Freelancer" Context="cvAccess">
+                @if (cvAccess.User.HasClaim("email_verified", "true"))
+                {
+                    <CvReviewer JobId="@selectedJob.Id" @key="selectedJob.Id" />
+                }
+            </AuthorizeView>
+
             @if (AppliedJobIds.Contains(selectedJob.Id))
             {
                 <button class="btn btn-secondary" disabled>

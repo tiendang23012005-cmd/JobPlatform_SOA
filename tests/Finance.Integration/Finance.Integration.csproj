@@ -10,5 +10,6 @@
     <ProjectReference Include="../../src/Services/Payment.Api/Payment.Api.csproj" />
     <ProjectReference Include="../../src/Services/Contract.Api/Contract.Api.csproj" />
     <ProjectReference Include="../../src/Services/Notification.Api/Notification.Api.csproj" />
+    <ProjectReference Include="../../src/Services/Identity.Api/Identity.Api.csproj" />
   </ItemGroup>
 </Project>

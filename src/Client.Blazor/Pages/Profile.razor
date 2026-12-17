@@ -12,6 +12,7 @@
     .jp-cl-item { cursor: pointer; }
     .jp-cl-item:hover { background: rgba(13,110,253,.06); }
     .jp-side-sticky { position: sticky; top: 1rem; max-height: calc(100vh - 2rem); overflow-y: auto; }
+    .jp-profile-identity { min-width: 0; overflow-wrap: anywhere; }
 </style>
 <div class="jp-page-head">
     <h1>Hồ sơ của tôi</h1>
@@ -43,7 +44,7 @@ else if (profile is not null)
                 <div class="card-body">
                     <div class="d-flex align-items-center gap-3 mb-4">
                         <div class="jp-avatar lg">@Ui.Initials(profile.FullName)</div>
-                        <div><h5 class="mb-1">@profile.FullName</h5><div class="text-muted small">@profile.Email · @Ui.RoleLabel(profile.Role)</div></div>
+                        <div class="jp-profile-identity"><h5 class="mb-1">@profile.FullName</h5><div class="text-muted small">@profile.Email · @Ui.RoleLabel(profile.Role)</div></div>
                     </div>
                     <EditForm Model="profile" OnValidSubmit="SaveProfile">
                         <DataAnnotationsValidator />
@@ -106,6 +107,10 @@ else if (profile is not null)
             @if (isFreelancer)
             {
                 <div class="jp-side-sticky">
+                    @if (profile is { Status: "Active", IsVerified: true })
+                    {
+                        <CvReviewer />
+                    }
                     <div class="card mb-4">
                         <div class="card-header bg-white py-3"><h5 class="mb-0 fw-bold">Điền hồ sơ từ CV</h5></div>
                         <div class="card-body">
@@ -325,6 +330,7 @@ else if (profile is not null)
         public string Email { get; set; } = "";
         public string Role { get; set; } = "";
         public string Status { get; set; } = "";
+        public bool IsVerified { get; set; }
         public string FullName { get; set; } = "";
         public string? Phone { get; set; }
         public string? Skills { get; set; }
