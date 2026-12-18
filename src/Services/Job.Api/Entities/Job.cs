@@ -1,3 +1,4 @@
+
 using Job.Api.Enums;
 
 namespace Job.Api.Entities;
@@ -17,6 +18,10 @@ public class Job
     public decimal BudgetMin { get; set; }
 
     public decimal BudgetMax { get; set; }
+
+    // Số năm kinh nghiệm tối thiểu mà công việc yêu cầu.
+    // 0 nghĩa là không yêu cầu kinh nghiệm cụ thể.
+    public int RequiredExperienceYears { get; set; } = 0;
 
     public JobStatus Status { get; set; }
         = JobStatus.Pending;

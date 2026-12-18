@@ -1,4 +1,4 @@
-using System.ComponentModel.DataAnnotations;
+﻿using System.ComponentModel.DataAnnotations;
 
 namespace Job.Api.Dtos;
 
@@ -21,6 +21,11 @@ public class CreateJobRequest
 
     [Range(typeof(decimal), "1", "999999999999")]
     public decimal BudgetMax { get; set; }
+
+    // Số năm kinh nghiệm tối thiểu yêu cầu.
+    // 0 nghĩa là không yêu cầu kinh nghiệm cụ thể.
+    [Range(0, int.MaxValue)]
+    public int RequiredExperienceYears { get; set; } = 0;
 }
 
 public class UpdateJobRequest : CreateJobRequest
@@ -50,6 +55,8 @@ public class JobResponse
 
     public decimal BudgetMax { get; set; }
 
+    public int RequiredExperienceYears { get; set; }
+
     public string Status { get; set; } = string.Empty;
 
     public string? RejectionReason { get; set; }
@@ -57,6 +64,16 @@ public class JobResponse
     public DateTime CreatedAt { get; set; }
 
     public DateTime? UpdatedAt { get; set; }
+
+    // Điểm phù hợp từ 0 đến 100.
+    // Null khi không sử dụng chế độ xếp hạng.
+    public double? MatchScore { get; set; }
+
+    // Những kỹ năng ứng viên có và tin tuyển dụng yêu cầu.
+    public List<string> MatchedSkills { get; set; } = [];
+
+    // Những kỹ năng tin tuyển dụng yêu cầu nhưng hồ sơ chưa có.
+    public List<string> MissingSkills { get; set; } = [];
 }
 
 public class JobSearchRequest
@@ -68,6 +85,9 @@ public class JobSearchRequest
     public decimal? MinBudget { get; set; }
 
     public decimal? MaxBudget { get; set; }
+
+    // Thứ tự sắp xếp: newest hoặc match.
+    public string? Sort { get; set; } = "newest";
 
     [Range(1, int.MaxValue)]
     public int Page { get; set; } = 1;
@@ -91,4 +111,14 @@ public class PagedResponse<T>
             ? (int)Math.Ceiling(
                 (double)TotalCount / PageSize)
             : 0;
+
+    // Cho biết kết quả có thực sự được xếp hạng phù hợp hay không.
+    public bool MatchMode { get; set; }
+
+    // Phần trăm hoàn thiện hồ sơ Freelancer.
+    public int? ProfileCompletionPercent { get; set; }
+
+    // Thông báo cho giao diện, ví dụ khi hồ sơ thiếu dữ liệu
+    // hoặc Identity Service không phản hồi.
+    public string? MatchMessage { get; set; }
 }

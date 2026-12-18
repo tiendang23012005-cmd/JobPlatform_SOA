@@ -1,4 +1,5 @@
-﻿@page "/tim-viec"
+﻿
+@page "/tim-viec"
 
 @using Microsoft.AspNetCore.Authorization
 @using Microsoft.AspNetCore.Components.Forms
@@ -52,27 +53,22 @@
         <div class="row g-3">
 
             <div class="col-md-6">
-
                 <label class="form-label">Từ khóa</label>
 
                 <input class="form-control"
                        placeholder="Tên công việc, nội dung..."
                        @bind="keyword" />
-
             </div>
 
             <div class="col-md-6">
-
                 <label class="form-label">Kỹ năng</label>
 
                 <input class="form-control"
                        placeholder="C#, Java, SQL Server..."
                        @bind="skills" />
-
             </div>
 
             <div class="col-md-6">
-
                 <label class="form-label">
                     Ngân sách tối thiểu (VNĐ)
                 </label>
@@ -82,11 +78,9 @@
                        min="0"
                        placeholder="Không giới hạn"
                        @bind="minBudget" />
-
             </div>
 
             <div class="col-md-6">
-
                 <label class="form-label">
                     Ngân sách tối đa (VNĐ)
                 </label>
@@ -96,7 +90,6 @@
                        min="0"
                        placeholder="Không giới hạn"
                        @bind="maxBudget" />
-
             </div>
 
         </div>
@@ -109,7 +102,6 @@
 
                 <i class="bi bi-search me-2"></i>
                 Tìm kiếm
-
             </button>
 
             <button class="btn btn-outline-secondary"
@@ -118,7 +110,6 @@
 
                 <i class="bi bi-arrow-counterclockwise me-2"></i>
                 Xóa bộ lọc
-
             </button>
 
         </div>
@@ -128,17 +119,55 @@
 
 <!-- KẾT QUẢ TÌM KIẾM -->
 
-<div class="d-flex justify-content-between align-items-center mb-3">
+<div class="d-flex justify-content-between align-items-center
+            mb-3 flex-wrap gap-2">
 
     <h5 class="fw-bold mb-0">
         Kết quả tìm kiếm
     </h5>
 
-    <span class="text-muted">
-        @result.TotalCount công việc
-    </span>
+    <div class="d-flex align-items-center gap-2">
+
+        <label for="sortOrder"
+               class="form-label mb-0 text-nowrap">
+            Sắp xếp:
+        </label>
+
+        <select id="sortOrder"
+                class="form-select"
+                style="width: auto;"
+                @bind="sort"
+                @bind:after="ChangeSortAsync"
+                disabled="@(loading || busy)">
+
+            <option value="newest">Mới nhất</option>
+            <option value="match">Phù hợp nhất</option>
+
+        </select>
+
+        <span class="text-muted text-nowrap">
+            @result.TotalCount công việc
+        </span>
+
+    </div>
 
 </div>
+
+@if (!string.IsNullOrWhiteSpace(result.MatchMessage))
+{
+    <div class="alert alert-info mb-3">
+        <i class="bi bi-info-circle me-2"></i>
+        @result.MatchMessage
+
+        @if (result.ProfileCompletionPercent.HasValue)
+        {
+            <span class="ms-1">
+                (Hồ sơ hoàn thiện:
+                <strong>@result.ProfileCompletionPercent%</strong>)
+            </span>
+        }
+    </div>
+}
 
 @if (loading)
 {
@@ -184,42 +213,111 @@ else
 
                     <div class="card-body">
 
-                        <div class="d-flex justify-content-between gap-2">
+                        <div class="d-flex justify-content-between
+                                    align-items-start gap-2">
 
                             <h5 class="fw-bold text-primary">
                                 @job.Title
                             </h5>
 
-                            <span class="badge bg-success align-self-start">
+                            <span class="badge bg-success">
                                 Đang tuyển
                             </span>
 
                         </div>
 
+                        @if (result.MatchMode &&
+                             job.MatchScore.HasValue)
+                        {
+                            <div class="mb-3">
+                                <span class="badge bg-primary fs-6">
+                                    <i class="bi bi-stars me-1"></i>
+                                    Phù hợp @job.MatchScore.Value.ToString("0.##")%
+                                </span>
+                            </div>
+                        }
+
                         <small class="text-muted">
-
                             <i class="bi bi-calendar me-1"></i>
-
                             @job.CreatedAt.ToLocalTime().ToString("dd/MM/yyyy")
-
                         </small>
 
                         <p class="mt-3 text-muted">
                             @ShortDescription(job.Description)
                         </p>
 
-                        <div class="mb-3">
+                        <!-- KỸ NĂNG -->
 
-                            @foreach (var skill in job.Skills.Split(
-                                ',',
-                                StringSplitOptions.RemoveEmptyEntries))
+                        @if (result.MatchMode)
+                        {
+                            @if (job.MatchedSkills.Count > 0)
                             {
-                                <span class="badge bg-light text-primary border me-1 mb-1">
-                                    @skill.Trim()
-                                </span>
+                                <div class="mb-2">
+
+                                    <small class="fw-semibold text-success">
+                                        <i class="bi bi-check-circle me-1"></i>
+                                        Kỹ năng đã khớp:
+                                    </small>
+
+                                    <div class="mt-1">
+                                        @foreach (var skill in job.MatchedSkills)
+                                        {
+                                            <span class="badge bg-success me-1 mb-1">
+                                                @skill
+                                            </span>
+                                        }
+                                    </div>
+
+                                </div>
                             }
 
-                        </div>
+                            @if (job.MissingSkills.Count > 0)
+                            {
+                                <div class="mb-3">
+
+                                    <small class="fw-semibold text-warning">
+                                        <i class="bi bi-exclamation-circle me-1"></i>
+                                        Kỹ năng còn thiếu:
+                                    </small>
+
+                                    <div class="mt-1">
+                                        @foreach (var skill in job.MissingSkills)
+                                        {
+                                            <span class="badge bg-warning text-dark me-1 mb-1">
+                                                @skill
+                                            </span>
+                                        }
+                                    </div>
+
+                                </div>
+                            }
+
+                            @if (job.MatchedSkills.Count == 0 &&
+                                 job.MissingSkills.Count == 0)
+                            {
+                                <div class="mb-3">
+                                    <small class="text-muted">
+                                        Chưa có dữ liệu kỹ năng để đối chiếu.
+                                    </small>
+                                </div>
+                            }
+                        }
+                        else
+                        {
+                            <div class="mb-3">
+
+                                @foreach (var skill in job.Skills.Split(
+                                    ',',
+                                    StringSplitOptions.RemoveEmptyEntries))
+                                {
+                                    <span class="badge bg-light text-primary
+                                                 border me-1 mb-1">
+                                        @skill.Trim()
+                                    </span>
+                                }
+
+                            </div>
+                        }
 
                         <div class="fw-bold text-success mb-3">
 
@@ -293,11 +391,9 @@ else
 
             </button>
 
-<span class="fw-semibold">
-
-    Trang @(page) / @result.TotalPages
-
-</span>
+            <span class="fw-semibold">
+                Trang @(page) / @result.TotalPages
+            </span>
 
             <button class="btn btn-outline-primary"
                     disabled="@(page >= result.TotalPages || loading || busy)"
@@ -337,26 +433,83 @@ else
                 @selectedJob.Title
             </h4>
 
+            @if (result.MatchMode &&
+                 selectedJob.MatchScore.HasValue)
+            {
+                <div class="mb-3">
+                    <span class="badge bg-primary fs-6">
+                        <i class="bi bi-stars me-1"></i>
+                        Mức độ phù hợp:
+                        @selectedJob.MatchScore.Value.ToString("0.##")%
+                    </span>
+                </div>
+            }
+
             <h6 class="fw-bold mt-3">Mô tả công việc</h6>
 
             <p style="white-space:pre-wrap">
                 @selectedJob.Description
             </p>
 
-            <h6 class="fw-bold">Kỹ năng yêu cầu</h6>
+            <!-- KỸ NĂNG TRONG CHI TIẾT -->
 
-            <p>@selectedJob.Skills</p>
+            @if (result.MatchMode)
+            {
+                @if (selectedJob.MatchedSkills.Count > 0)
+                {
+                    <h6 class="fw-bold text-success">
+                        <i class="bi bi-check-circle me-1"></i>
+                        Kỹ năng đã khớp
+                    </h6>
+
+                    <div class="mb-3">
+                        @foreach (var skill in selectedJob.MatchedSkills)
+                        {
+                            <span class="badge bg-success me-1 mb-1">
+                                @skill
+                            </span>
+                        }
+                    </div>
+                }
+
+                @if (selectedJob.MissingSkills.Count > 0)
+                {
+                    <h6 class="fw-bold text-warning">
+                        <i class="bi bi-exclamation-circle me-1"></i>
+                        Kỹ năng còn thiếu
+                    </h6>
+
+                    <div class="mb-3">
+                        @foreach (var skill in selectedJob.MissingSkills)
+                        {
+                            <span class="badge bg-warning text-dark me-1 mb-1">
+                                @skill
+                            </span>
+                        }
+                    </div>
+                }
+
+                @if (selectedJob.MatchedSkills.Count == 0 &&
+                     selectedJob.MissingSkills.Count == 0)
+                {
+                    <p class="text-muted">
+                        Chưa có dữ liệu kỹ năng để đối chiếu.
+                    </p>
+                }
+            }
+            else
+            {
+                <h6 class="fw-bold">Kỹ năng yêu cầu</h6>
+
+                <p>@selectedJob.Skills</p>
+            }
 
             <h6 class="fw-bold">Ngân sách</h6>
 
             <p class="fw-bold text-success">
-
                 @JobUi.Money(selectedJob.BudgetMin)
-
                 -
-
                 @JobUi.Money(selectedJob.BudgetMax)
-
             </p>
 
             <AuthorizeView Roles="Freelancer" Context="cvAccess">
@@ -520,6 +673,9 @@ else
     private decimal? minBudget;
     private decimal? maxBudget;
 
+    // F3 - Chế độ sắp xếp.
+    private string sort = "newest";
+
     private int page = 1;
 
     private const int PageSize = 6;
@@ -587,7 +743,8 @@ else
                 minBudget,
                 maxBudget,
                 page,
-                PageSize);
+                PageSize,
+                sort);
         }
         catch (Exception ex)
         {
@@ -597,6 +754,18 @@ else
         {
             loading = false;
         }
+    }
+
+    // F3 - Thay đổi chế độ sắp xếp.
+    private async Task ChangeSortAsync()
+    {
+        page = 1;
+
+        selectedJob = null;
+
+        CancelApply();
+
+        await LoadJobsAsync();
     }
 
     private async Task SearchAsync()
@@ -616,6 +785,8 @@ else
 
         minBudget = null;
         maxBudget = null;
+
+        sort = "newest";
 
         page = 1;
 
