@@ -1,3 +1,4 @@
+﻿
 namespace Identity.Api.Data;
 
 public static class UserStatus
@@ -30,6 +31,11 @@ public class Profile
     public string? Skills { get; set; }
     public string? Bio { get; set; }
     public string? RawCvText { get; set; }
+
+    // Khoảng ngân sách Freelancer mong muốn (VNĐ).
+    // Nullable để không bắt buộc Freelancer phải khai báo.
+    public decimal? DesiredBudgetMin { get; set; }
+    public decimal? DesiredBudgetMax { get; set; }
 }
 
 public class EmailOtp

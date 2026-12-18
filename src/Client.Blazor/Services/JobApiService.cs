@@ -1,4 +1,5 @@
-﻿using System.Net.Http.Json;
+﻿
+using System.Net.Http.Json;
 using System.Text.Json;
 using System.Globalization;
 using Shared.Contracts.Profiles;
@@ -17,12 +18,14 @@ public class JobApiService(HttpClient http)
         decimal? minBudget,
         decimal? maxBudget,
         int page = 1,
-        int pageSize = 10)
+        int pageSize = 10,
+        string sort = "newest")
     {
         var query = new List<string>
         {
             $"page={page}",
-            $"pageSize={pageSize}"
+            $"pageSize={pageSize}",
+            $"sort={Uri.EscapeDataString(sort)}"
         };
 
         if (!string.IsNullOrWhiteSpace(keyword))
