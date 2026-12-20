@@ -1,4 +1,5 @@
-﻿using System.ComponentModel.DataAnnotations;
+﻿
+using System.ComponentModel.DataAnnotations;
 
 namespace Client.Blazor.Services;
 
@@ -15,6 +16,15 @@ public class JobItem
     public string? RejectionReason { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateTime? UpdatedAt { get; set; }
+
+    // F3 - Điểm phù hợp từ 0 đến 100.
+    public double? MatchScore { get; set; }
+
+    // Những kỹ năng đã khớp với công việc.
+    public List<string> MatchedSkills { get; set; } = new();
+
+    // Những kỹ năng còn thiếu.
+    public List<string> MissingSkills { get; set; } = new();
 }
 
 public class ApplicationItem
@@ -69,6 +79,11 @@ public class PagedResult<T>
     public int PageSize { get; set; }
     public int TotalCount { get; set; }
     public int TotalPages { get; set; }
+
+    // F3 - Metadata xếp hạng phù hợp.
+    public bool MatchMode { get; set; }
+    public int? ProfileCompletionPercent { get; set; }
+    public string? MatchMessage { get; set; }
 }
 
 public static class JobUi

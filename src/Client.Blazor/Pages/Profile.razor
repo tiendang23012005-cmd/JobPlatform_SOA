@@ -1,10 +1,13 @@
+
 @page "/profile"
 @attribute [Authorize]
 @using Shared.Contracts.Profiles
+@using System.ComponentModel.DataAnnotations
 @inject HttpClient Http
 @inject IJSRuntime JS
 
 <PageTitle>Hồ sơ · JobPlatform</PageTitle>
+
 <style>
     .jp-ai { background: #fff8e1 !important; border-color: #f5b800 !important; }
     .jp-flash { animation: jp-flash 1.6s ease; }
@@ -14,6 +17,7 @@
     .jp-side-sticky { position: sticky; top: 1rem; max-height: calc(100vh - 2rem); overflow-y: auto; }
     .jp-profile-identity { min-width: 0; overflow-wrap: anywhere; }
 </style>
+
 <div class="jp-page-head">
     <h1>Hồ sơ của tôi</h1>
     <p>Quản lý thông tin cá nhân và bảo mật tài khoản.</p>
@@ -40,69 +44,271 @@ else if (profile is not null)
     <div class="row g-4">
         <div class="col-12 @(isFreelancer ? "col-xl-8" : "col-xl-7")">
             <div class="card">
-                <div class="card-header bg-white py-3"><h5 class="mb-0 fw-bold">Thông tin cá nhân</h5></div>
+                <div class="card-header bg-white py-3">
+                    <h5 class="mb-0 fw-bold">Thông tin cá nhân</h5>
+                </div>
                 <div class="card-body">
                     <div class="d-flex align-items-center gap-3 mb-4">
                         <div class="jp-avatar lg">@Ui.Initials(profile.FullName)</div>
-                        <div class="jp-profile-identity"><h5 class="mb-1">@profile.FullName</h5><div class="text-muted small">@profile.Email · @Ui.RoleLabel(profile.Role)</div></div>
+                        <div class="jp-profile-identity">
+                            <h5 class="mb-1">@profile.FullName</h5>
+                            <div class="text-muted small">@profile.Email · @Ui.RoleLabel(profile.Role)</div>
+                        </div>
                     </div>
+
                     <EditForm Model="profile" OnValidSubmit="SaveProfile">
                         <DataAnnotationsValidator />
                         <ValidationSummary class="text-danger small" />
-                        <div class="mb-3"><label class="form-label" for="f-fullName">Họ và tên</label><InputText id="f-fullName" class="@Cls("fullName")" @bind-Value="profile.FullName" @bind-Value:after="Recheck" /></div>
-                        <div class="mb-3"><label class="form-label">Email</label><input class="form-control" value="@profile.Email" disabled /></div>
-                        <div class="mb-3"><label class="form-label" for="f-phone">Số điện thoại</label><InputText id="f-phone" class="@Cls("phone")" @bind-Value="profile.Phone" @bind-Value:after="Recheck" /></div>
-                        <div class="mb-3"><label class="form-label" for="f-skills">Kỹ năng <span class="text-muted small">(ngăn cách bằng dấu phẩy)</span></label><InputTextArea id="f-skills" class="@Cls("skills")" rows="3" @bind-Value="profile.Skills" @bind-Value:after="Recheck" placeholder="Ví dụ: C#, ASP.NET Core, SQL Server..." /></div>
-                        <div class="mb-3"><label class="form-label" for="f-bio">Giới thiệu bản thân</label><InputTextArea id="f-bio" class="@Cls("bio")" rows="4" @bind-Value="profile.Bio" @bind-Value:after="Recheck" /></div>
+
+                        <div class="mb-3">
+                            <label class="form-label" for="f-fullName">Họ và tên</label>
+                            <InputText id="f-fullName" class="@Cls("fullName")"
+                                       @bind-Value="profile.FullName"
+                                       @bind-Value:after="Recheck" />
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label">Email</label>
+                            <input class="form-control" value="@profile.Email" disabled />
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label" for="f-phone">Số điện thoại</label>
+                            <InputText id="f-phone" class="@Cls("phone")"
+                                       @bind-Value="profile.Phone"
+                                       @bind-Value:after="Recheck" />
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label" for="f-skills">
+                                Kỹ năng <span class="text-muted small">(ngăn cách bằng dấu phẩy)</span>
+                            </label>
+                            <InputTextArea id="f-skills" class="@Cls("skills")"
+                                           rows="3"
+                                           @bind-Value="profile.Skills"
+                                           @bind-Value:after="Recheck"
+                                           placeholder="Ví dụ: C#, ASP.NET Core, SQL Server..." />
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label" for="f-bio">Giới thiệu bản thân</label>
+                            <InputTextArea id="f-bio" class="@Cls("bio")"
+                                           rows="4"
+                                           @bind-Value="profile.Bio"
+                                           @bind-Value:after="Recheck" />
+                        </div>
 
                         @if (isFreelancer)
                         {
                             <hr />
+
+                            <h6 class="fw-bold mb-3">Ngân sách mong muốn</h6>
+                            <p class="text-muted small">
+                                Khai báo mức ngân sách bạn mong muốn nhận được khi làm việc.
+                                Thông tin này giúp hệ thống tìm công việc phù hợp hơn.
+                                Bạn có thể để trống nếu chưa xác định.
+                            </p>
+
+                            <div class="row g-3 mb-4">
+                                <div class="col-md-6">
+                                    <label class="form-label" for="f-budget-min">
+                                        Ngân sách tối thiểu (VNĐ)
+                                    </label>
+                                    <InputNumber TValue="decimal?"
+                                                 id="f-budget-min"
+                                                 class="form-control"
+                                                 @bind-Value="profile.DesiredBudgetMin"
+                                                 @bind-Value:after="Recheck"
+                                                 placeholder="Ví dụ: 5000000" />
+                                    <ValidationMessage For="@(() => profile.DesiredBudgetMin)"
+                                                       class="text-danger small" />
+                                </div>
+
+                                <div class="col-md-6">
+                                    <label class="form-label" for="f-budget-max">
+                                        Ngân sách tối đa (VNĐ)
+                                    </label>
+                                    <InputNumber TValue="decimal?"
+                                                 id="f-budget-max"
+                                                 class="form-control"
+                                                 @bind-Value="profile.DesiredBudgetMax"
+                                                 @bind-Value:after="Recheck"
+                                                 placeholder="Ví dụ: 15000000" />
+                                    <ValidationMessage For="@(() => profile.DesiredBudgetMax)"
+                                                       class="text-danger small" />
+                                </div>
+                            </div>
+
+                            <hr />
+
                             <div class="d-flex justify-content-between align-items-center mb-2">
                                 <h6 class="fw-bold mb-0">Kinh nghiệm làm việc</h6>
-                                <button type="button" id="f-exp-add" class="btn btn-sm btn-outline-primary" @onclick="AddExperience"><i class="bi bi-plus-lg me-1"></i>Thêm</button>
+                                <button type="button" id="f-exp-add"
+                                        class="btn btn-sm btn-outline-primary"
+                                        @onclick="AddExperience">
+                                    <i class="bi bi-plus-lg me-1"></i>Thêm
+                                </button>
                             </div>
+
                             @for (var i = 0; i < profile.Experiences.Count; i++)
                             {
-                                var idx = i; var e = profile.Experiences[idx];
+                                var idx = i;
+                                var e = profile.Experiences[idx];
+
                                 <div class="border rounded p-3 mb-3">
-                                    <div class="d-flex justify-content-between mb-2"><span class="small fw-semibold text-muted">#@(idx + 1)</span><button type="button" class="btn btn-sm btn-link text-danger p-0" @onclick="() => RemoveExperience(idx)"><i class="bi bi-trash"></i> Xóa</button></div>
+                                    <div class="d-flex justify-content-between mb-2">
+                                        <span class="small fw-semibold text-muted">#@(idx + 1)</span>
+                                        <button type="button"
+                                                class="btn btn-sm btn-link text-danger p-0"
+                                                @onclick="() => RemoveExperience(idx)">
+                                            <i class="bi bi-trash"></i> Xóa
+                                        </button>
+                                    </div>
+
                                     <div class="row g-2">
-                                        <div class="col-md-6"><label class="form-label small mb-1">Công ty</label><InputText id="@($"f-exp-{idx}-company")" class="@Cls($"exp-{idx}-company")" @bind-Value="e.Company" @bind-Value:after="Recheck" /></div>
-                                        <div class="col-md-6"><label class="form-label small mb-1">Vị trí</label><InputText id="@($"f-exp-{idx}-position")" class="@Cls($"exp-{idx}-position")" @bind-Value="e.Position" @bind-Value:after="Recheck" /></div>
-                                        <div class="col-md-4"><label class="form-label small mb-1">Bắt đầu</label><InputText type="month" id="@($"f-exp-{idx}-start")" class="@Cls($"exp-{idx}-start")" @bind-Value="e.StartDate" @bind-Value:after="Recheck" /></div>
-                                        <div class="col-md-4"><label class="form-label small mb-1">Kết thúc</label><InputText type="month" id="@($"f-exp-{idx}-end")" class="@Cls($"exp-{idx}-end")" disabled="@e.IsCurrent" @bind-Value="e.EndDate" @bind-Value:after="Recheck" /></div>
-                                        <div class="col-md-4 d-flex align-items-end"><div class="form-check mb-2"><InputCheckbox id="@($"f-exp-{idx}-current")" class="form-check-input" @bind-Value="e.IsCurrent" @bind-Value:after="Recheck" /><label class="form-check-label small" for="@($"f-exp-{idx}-current")">Đang làm</label></div></div>
-                                        <div class="col-12"><label class="form-label small mb-1">Mô tả</label><InputTextArea id="@($"f-exp-{idx}-desc")" class="@Cls($"exp-{idx}-desc")" rows="2" @bind-Value="e.Description" /></div>
+                                        <div class="col-md-6">
+                                            <label class="form-label small mb-1">Công ty</label>
+                                            <InputText id="@($"f-exp-{idx}-company")"
+                                                       class="@Cls($"exp-{idx}-company")"
+                                                       @bind-Value="e.Company"
+                                                       @bind-Value:after="Recheck" />
+                                        </div>
+
+                                        <div class="col-md-6">
+                                            <label class="form-label small mb-1">Vị trí</label>
+                                            <InputText id="@($"f-exp-{idx}-position")"
+                                                       class="@Cls($"exp-{idx}-position")"
+                                                       @bind-Value="e.Position"
+                                                       @bind-Value:after="Recheck" />
+                                        </div>
+
+                                        <div class="col-md-4">
+                                            <label class="form-label small mb-1">Bắt đầu</label>
+                                            <InputText type="month"
+                                                       id="@($"f-exp-{idx}-start")"
+                                                       class="@Cls($"exp-{idx}-start")"
+                                                       @bind-Value="e.StartDate"
+                                                       @bind-Value:after="Recheck" />
+                                        </div>
+
+                                        <div class="col-md-4">
+                                            <label class="form-label small mb-1">Kết thúc</label>
+                                            <InputText type="month"
+                                                       id="@($"f-exp-{idx}-end")"
+                                                       class="@Cls($"exp-{idx}-end")"
+                                                       disabled="@e.IsCurrent"
+                                                       @bind-Value="e.EndDate"
+                                                       @bind-Value:after="Recheck" />
+                                        </div>
+
+                                        <div class="col-md-4 d-flex align-items-end">
+                                            <div class="form-check mb-2">
+                                                <InputCheckbox id="@($"f-exp-{idx}-current")"
+                                                               class="form-check-input"
+                                                               @bind-Value="e.IsCurrent"
+                                                               @bind-Value:after="Recheck" />
+                                                <label class="form-check-label small"
+                                                       for="@($"f-exp-{idx}-current")">
+                                                    Đang làm
+                                                </label>
+                                            </div>
+                                        </div>
+
+                                        <div class="col-12">
+                                            <label class="form-label small mb-1">Mô tả</label>
+                                            <InputTextArea id="@($"f-exp-{idx}-desc")"
+                                                           class="@Cls($"exp-{idx}-desc")"
+                                                           rows="2"
+                                                           @bind-Value="e.Description" />
+                                        </div>
                                     </div>
                                 </div>
                             }
+
                             <hr />
+
                             <div class="d-flex justify-content-between align-items-center mb-2">
                                 <h6 class="fw-bold mb-0">Học vấn</h6>
-                                <button type="button" id="f-edu-add" class="btn btn-sm btn-outline-primary" @onclick="AddEducation"><i class="bi bi-plus-lg me-1"></i>Thêm</button>
+                                <button type="button" id="f-edu-add"
+                                        class="btn btn-sm btn-outline-primary"
+                                        @onclick="AddEducation">
+                                    <i class="bi bi-plus-lg me-1"></i>Thêm
+                                </button>
                             </div>
+
                             @for (var i = 0; i < profile.Educations.Count; i++)
                             {
-                                var idx = i; var ed = profile.Educations[idx];
+                                var idx = i;
+                                var ed = profile.Educations[idx];
+
                                 <div class="border rounded p-3 mb-3">
-                                    <div class="d-flex justify-content-between mb-2"><span class="small fw-semibold text-muted">#@(idx + 1)</span><button type="button" class="btn btn-sm btn-link text-danger p-0" @onclick="() => RemoveEducation(idx)"><i class="bi bi-trash"></i> Xóa</button></div>
+                                    <div class="d-flex justify-content-between mb-2">
+                                        <span class="small fw-semibold text-muted">#@(idx + 1)</span>
+                                        <button type="button"
+                                                class="btn btn-sm btn-link text-danger p-0"
+                                                @onclick="() => RemoveEducation(idx)">
+                                            <i class="bi bi-trash"></i> Xóa
+                                        </button>
+                                    </div>
+
                                     <div class="row g-2">
-                                        <div class="col-md-6"><label class="form-label small mb-1">Trường</label><InputText id="@($"f-edu-{idx}-school")" class="@Cls($"edu-{idx}-school")" @bind-Value="ed.School" @bind-Value:after="Recheck" /></div>
-                                        <div class="col-md-6"><label class="form-label small mb-1">Chuyên ngành</label><InputText id="@($"f-edu-{idx}-major")" class="@Cls($"edu-{idx}-major")" @bind-Value="ed.Major" /></div>
-                                        <div class="col-md-4"><label class="form-label small mb-1">Bằng cấp</label><InputText id="@($"f-edu-{idx}-degree")" class="@Cls($"edu-{idx}-degree")" @bind-Value="ed.Degree" /></div>
-                                        <div class="col-md-4"><label class="form-label small mb-1">Năm bắt đầu</label><InputNumber TValue="int?" id="@($"f-edu-{idx}-startYear")" class="@Cls($"edu-{idx}-startYear")" @bind-Value="ed.StartYear" /></div>
-                                        <div class="col-md-4"><label class="form-label small mb-1">Năm kết thúc</label><InputNumber TValue="int?" id="@($"f-edu-{idx}-endYear")" class="@Cls($"edu-{idx}-endYear")" @bind-Value="ed.EndYear" @bind-Value:after="Recheck" /></div>
+                                        <div class="col-md-6">
+                                            <label class="form-label small mb-1">Trường</label>
+                                            <InputText id="@($"f-edu-{idx}-school")"
+                                                       class="@Cls($"edu-{idx}-school")"
+                                                       @bind-Value="ed.School"
+                                                       @bind-Value:after="Recheck" />
+                                        </div>
+
+                                        <div class="col-md-6">
+                                            <label class="form-label small mb-1">Chuyên ngành</label>
+                                            <InputText id="@($"f-edu-{idx}-major")"
+                                                       class="@Cls($"edu-{idx}-major")"
+                                                       @bind-Value="ed.Major" />
+                                        </div>
+
+                                        <div class="col-md-4">
+                                            <label class="form-label small mb-1">Bằng cấp</label>
+                                            <InputText id="@($"f-edu-{idx}-degree")"
+                                                       class="@Cls($"edu-{idx}-degree")"
+                                                       @bind-Value="ed.Degree" />
+                                        </div>
+
+                                        <div class="col-md-4">
+                                            <label class="form-label small mb-1">Năm bắt đầu</label>
+                                            <InputNumber TValue="int?"
+                                                         id="@($"f-edu-{idx}-startYear")"
+                                                         class="@Cls($"edu-{idx}-startYear")"
+                                                         @bind-Value="ed.StartYear" />
+                                        </div>
+
+                                        <div class="col-md-4">
+                                            <label class="form-label small mb-1">Năm kết thúc</label>
+                                            <InputNumber TValue="int?"
+                                                         id="@($"f-edu-{idx}-endYear")"
+                                                         class="@Cls($"edu-{idx}-endYear")"
+                                                         @bind-Value="ed.EndYear"
+                                                         @bind-Value:after="Recheck" />
+                                        </div>
                                     </div>
                                 </div>
                             }
                         }
-                        <button class="btn btn-primary" type="submit" disabled="@savingProfile"><i class="bi bi-save me-1"></i>@(savingProfile ? "Đang lưu..." : "Lưu thay đổi")</button>
+
+                        <button class="btn btn-primary" type="submit" disabled="@savingProfile">
+                            <i class="bi bi-save me-1"></i>
+                            @(savingProfile ? "Đang lưu..." : "Lưu thay đổi")
+                        </button>
                     </EditForm>
                 </div>
             </div>
-            @if (isFreelancer) { <div class="mt-4">@SecurityCards</div> }
+
+            @if (isFreelancer)
+            {
+                <div class="mt-4">@SecurityCards</div>
+            }
         </div>
+
         <div class="col-12 @(isFreelancer ? "col-xl-4" : "col-xl-5")">
             @if (isFreelancer)
             {
@@ -111,29 +317,70 @@ else if (profile is not null)
                     {
                         <CvReviewer />
                     }
+
                     <div class="card mb-4">
-                        <div class="card-header bg-white py-3"><h5 class="mb-0 fw-bold">Điền hồ sơ từ CV</h5></div>
+                        <div class="card-header bg-white py-3">
+                            <h5 class="mb-0 fw-bold">Điền hồ sơ từ CV</h5>
+                        </div>
                         <div class="card-body">
-                            <p class="text-muted small mb-2">Tải CV (PDF hoặc DOCX, tối đa 5 MB) để tự điền vào form. Kết quả chỉ là bản nháp, bạn kiểm tra rồi mới lưu.</p>
-                            <InputFile id="f-cv-file" class="form-control form-control-sm" accept=".pdf,.docx" OnChange="OnCvSelected" disabled="@parsing" />
-                            @if (parsing) { <div class="small text-primary mt-2"><span class="spinner-border spinner-border-sm me-1"></span>Đang đọc CV và trích xuất...</div> }
-                            @if (aiFilled.Count > 0) { <div class="small mt-2"><span class="jp-ai px-2 py-1 border rounded">Ô tô vàng</span> là dữ liệu AI điền, hãy kiểm tra lại.</div> }
+                            <p class="text-muted small mb-2">
+                                Tải CV (PDF hoặc DOCX, tối đa 5 MB) để tự điền vào form.
+                                Kết quả chỉ là bản nháp, bạn kiểm tra rồi mới lưu.
+                            </p>
+
+                            <InputFile id="f-cv-file"
+                                       class="form-control form-control-sm"
+                                       accept=".pdf,.docx"
+                                       OnChange="OnCvSelected"
+                                       disabled="@parsing" />
+
+                            @if (parsing)
+                            {
+                                <div class="small text-primary mt-2">
+                                    <span class="spinner-border spinner-border-sm me-1"></span>
+                                    Đang đọc CV và trích xuất...
+                                </div>
+                            }
+
+                            @if (aiFilled.Count > 0)
+                            {
+                                <div class="small mt-2">
+                                    <span class="jp-ai px-2 py-1 border rounded">Ô tô vàng</span>
+                                    là dữ liệu AI điền, hãy kiểm tra lại.
+                                </div>
+                            }
                         </div>
                     </div>
+
                     @if (check is not null)
                     {
                         <div class="card mb-4">
                             <div class="card-header bg-white py-3">
-                                <div class="d-flex justify-content-between align-items-center"><h5 class="mb-0 fw-bold">Mục lục rà soát</h5><span class="fw-bold">@check.CompletionPercent%</span></div>
-                                <div class="progress mt-2" style="height:8px"><div class="progress-bar @(check.CompletionPercent >= 80 ? "bg-success" : check.CompletionPercent >= 50 ? "bg-warning" : "bg-danger")" style="width:@(check.CompletionPercent)%"></div></div>
+                                <div class="d-flex justify-content-between align-items-center">
+                                    <h5 class="mb-0 fw-bold">Mục lục rà soát</h5>
+                                    <span class="fw-bold">@check.CompletionPercent%</span>
+                                </div>
+                                <div class="progress mt-2" style="height:8px">
+                                    <div class="progress-bar @(check.CompletionPercent >= 80 ? "bg-success" : check.CompletionPercent >= 50 ? "bg-warning" : "bg-danger")"
+                                         style="width:@(check.CompletionPercent)%"></div>
+                                </div>
                             </div>
+
                             <ul class="list-group list-group-flush">
                                 @foreach (var it in check.Items)
                                 {
                                     var item = it;
-                                    <li class="list-group-item jp-cl-item d-flex gap-2" @onclick="() => GoTo(item.FieldKey)" title="Bấm để nhảy tới ô cần sửa">
+                                    <li class="list-group-item jp-cl-item d-flex gap-2"
+                                        @onclick="() => GoTo(item.FieldKey)"
+                                        title="Bấm để nhảy tới ô cần sửa">
                                         <i class="bi @StatusIcon(item.Status) mt-1"></i>
-                                        <div><div class="fw-semibold small">@item.Label <span class="text-muted fw-normal">· @StatusText(item.Status)</span></div><div class="small text-muted">@item.Message</div></div>
+                                        <div>
+                                            <div class="fw-semibold small">
+                                                @item.Label
+                                                <span class="text-muted fw-normal">· @StatusText(item.Status)</span>
+                                            </div>
+                                            <div class="small text-muted">@item.Message</div>
+                                        </div>
                                     </li>
                                 }
                             </ul>
@@ -152,202 +399,438 @@ else if (profile is not null)
 @code {
     private ProfileModel? profile;
     private readonly PasswordModel password = new();
+
     private bool loading = true, savingProfile, savingPassword, parsing;
     private string? message, error, warning;
     private ChecklistResult? check;
     private readonly HashSet<string> aiFilled = new();
     private IJSObjectReference? module;
+
     private bool isFreelancer => profile?.Role == "Freelancer";
 
-    private string Cls(string key) => "form-control" + (aiFilled.Contains(key) ? " jp-ai" : "");
-    private static string StatusIcon(string s) => s == ChecklistStatus.Ok ? "bi-check-circle-fill text-success"
-        : s == ChecklistStatus.Vague ? "bi-exclamation-circle-fill text-warning" : "bi-x-circle-fill text-danger";
-    private static string StatusText(string s) => s == ChecklistStatus.Ok ? "Đủ" : s == ChecklistStatus.Vague ? "Mơ hồ" : "Thiếu";
+    private string Cls(string key) =>
+        "form-control" + (aiFilled.Contains(key) ? " jp-ai" : "");
+
+    private static string StatusIcon(string s) =>
+        s == ChecklistStatus.Ok ? "bi-check-circle-fill text-success"
+        : s == ChecklistStatus.Vague ? "bi-exclamation-circle-fill text-warning"
+        : "bi-x-circle-fill text-danger";
+
+    private static string StatusText(string s) =>
+        s == ChecklistStatus.Ok ? "Đủ"
+        : s == ChecklistStatus.Vague ? "Mơ hồ"
+        : "Thiếu";
 
     private void Recheck()
     {
-        if (profile is null || !isFreelancer) { check = null; return; }
-        check = ProfileChecklist.Build(profile.FullName, profile.Phone, profile.Bio, profile.Skills, profile.Experiences, profile.Educations);
+        if (profile is null || !isFreelancer)
+        {
+            check = null;
+            return;
+        }
+
+        check = ProfileChecklist.Build(
+            profile.FullName,
+            profile.Phone,
+            profile.Bio,
+            profile.Skills,
+            profile.Experiences,
+            profile.Educations);
     }
 
     private async Task GoTo(string key)
     {
         try
         {
-            module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/profile-checklist.js");
+            module ??= await JS.InvokeAsync<IJSObjectReference>(
+                "import", "./js/profile-checklist.js");
+
             await module.InvokeVoidAsync("focusField", key);
         }
         catch (JSException) { }
     }
 
-    private void AddExperience() { profile!.Experiences.Add(new ExperienceDto()); Recheck(); }
-    private void RemoveExperience(int i) { profile!.Experiences.RemoveAt(i); aiFilled.RemoveWhere(k => k.StartsWith("exp-")); Recheck(); }
-    private void AddEducation() { profile!.Educations.Add(new EducationDto()); Recheck(); }
-    private void RemoveEducation(int i) { profile!.Educations.RemoveAt(i); aiFilled.RemoveWhere(k => k.StartsWith("edu-")); Recheck(); }
+    private void AddExperience()
+    {
+        profile!.Experiences.Add(new ExperienceDto());
+        Recheck();
+    }
+
+    private void RemoveExperience(int i)
+    {
+        profile!.Experiences.RemoveAt(i);
+        aiFilled.RemoveWhere(k => k.StartsWith("exp-"));
+        Recheck();
+    }
+
+    private void AddEducation()
+    {
+        profile!.Educations.Add(new EducationDto());
+        Recheck();
+    }
+
+    private void RemoveEducation(int i)
+    {
+        profile!.Educations.RemoveAt(i);
+        aiFilled.RemoveWhere(k => k.StartsWith("edu-"));
+        Recheck();
+    }
 
     private async Task OnCvSelected(InputFileChangeEventArgs args)
     {
         var file = args.File;
         message = error = warning = null;
-        if (file.Size > 5 * 1024 * 1024) { error = "File CV vượt quá 5 MB."; return; }
+
+        if (file.Size > 5 * 1024 * 1024)
+        {
+            error = "File CV vượt quá 5 MB.";
+            return;
+        }
+
         parsing = true;
+
         try
         {
             using var content = new MultipartFormDataContent();
             var stream = new StreamContent(file.OpenReadStream(5 * 1024 * 1024));
-            stream.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(
-                string.IsNullOrWhiteSpace(file.ContentType) ? "application/octet-stream" : file.ContentType);
+
+            stream.Headers.ContentType =
+                new System.Net.Http.Headers.MediaTypeHeaderValue(
+                    string.IsNullOrWhiteSpace(file.ContentType)
+                        ? "application/octet-stream"
+                        : file.ContentType);
+
             content.Add(stream, "file", file.Name);
+
             var response = await Http.PostAsync("api/v1/cv/parse", content);
-            if (!response.IsSuccessStatusCode) { error = await AuthService.ReadError(response); return; }
+
+            if (!response.IsSuccessStatusCode)
+            {
+                error = await AuthService.ReadError(response);
+                return;
+            }
+
             var draft = await response.Content.ReadFromJsonAsync<CvDraftResponse>();
-            if (draft is not null) ApplyDraft(draft);
+
+            if (draft is not null)
+                ApplyDraft(draft);
         }
-        catch (HttpRequestException) { error = "Không kết nối được máy chủ."; }
-        catch (IOException) { error = "Không đọc được file đã chọn."; }
-        finally { parsing = false; }
+        catch (HttpRequestException)
+        {
+            error = "Không kết nối được máy chủ.";
+        }
+        catch (IOException)
+        {
+            error = "Không đọc được file đã chọn.";
+        }
+        finally
+        {
+            parsing = false;
+        }
     }
 
     private void ApplyDraft(CvDraftResponse d)
     {
         aiFilled.Clear();
+
         void Set(string key, string? value, Action<string> assign)
         {
-            if (string.IsNullOrWhiteSpace(value)) return;
-            assign(value); aiFilled.Add(key);
+            if (string.IsNullOrWhiteSpace(value))
+                return;
+
+            assign(value);
+            aiFilled.Add(key);
         }
+
         Set("fullName", d.FullName, v => profile!.FullName = v);
         Set("phone", d.Phone, v => profile!.Phone = v);
         Set("skills", d.Skills, v => profile!.Skills = v);
         Set("bio", d.Bio, v => profile!.Bio = v);
+
         if (d.Experiences.Count > 0)
         {
             profile!.Experiences = d.Experiences;
+
             for (var i = 0; i < d.Experiences.Count; i++)
             {
                 var e = d.Experiences[i];
+
                 if (e.Company.Length > 0) aiFilled.Add($"exp-{i}-company");
                 if (e.Position.Length > 0) aiFilled.Add($"exp-{i}-position");
                 if (e.StartDate is not null) aiFilled.Add($"exp-{i}-start");
                 if (e.EndDate is not null) aiFilled.Add($"exp-{i}-end");
-                if (!string.IsNullOrWhiteSpace(e.Description)) aiFilled.Add($"exp-{i}-desc");
+                if (!string.IsNullOrWhiteSpace(e.Description))
+                    aiFilled.Add($"exp-{i}-desc");
             }
         }
+
         if (d.Educations.Count > 0)
         {
             profile!.Educations = d.Educations;
+
             for (var i = 0; i < d.Educations.Count; i++)
             {
                 var e = d.Educations[i];
+
                 aiFilled.Add($"edu-{i}-school");
+
                 if (e.Major is not null) aiFilled.Add($"edu-{i}-major");
                 if (e.Degree is not null) aiFilled.Add($"edu-{i}-degree");
                 if (e.StartYear is not null) aiFilled.Add($"edu-{i}-startYear");
                 if (e.EndYear is not null) aiFilled.Add($"edu-{i}-endYear");
             }
         }
+
         profile!.RawCvText = d.RawCvText;
         warning = d.Warning;
-        message = d.AiUsed ? "Đã điền hồ sơ từ CV. Hãy kiểm tra các ô tô vàng rồi bấm Lưu thay đổi." : null;
+
+        message = d.AiUsed
+            ? "Đã điền hồ sơ từ CV. Hãy kiểm tra các ô tô vàng rồi bấm Lưu thay đổi."
+            : null;
+
         Recheck();
     }
 
-
     private RenderFragment SecurityCards => @<div>
         <div class="card">
-            <div class="card-header bg-white py-3"><h5 class="mb-0 fw-bold">Đổi mật khẩu</h5></div>
+            <div class="card-header bg-white py-3">
+                <h5 class="mb-0 fw-bold">Đổi mật khẩu</h5>
+            </div>
             <div class="card-body">
                 <EditForm Model="password" OnValidSubmit="ChangePassword">
                     <DataAnnotationsValidator />
                     <ValidationSummary class="text-danger small" />
-                    <div class="mb-3"><label class="form-label">Mật khẩu hiện tại</label><InputText class="form-control" type="password" @bind-Value="password.CurrentPassword" /></div>
-                    <div class="mb-3"><label class="form-label">Mật khẩu mới</label><InputText class="form-control" type="password" @bind-Value="password.NewPassword" /></div>
-                    <div class="mb-3"><label class="form-label">Xác nhận mật khẩu mới</label><InputText class="form-control" type="password" @bind-Value="password.ConfirmPassword" /></div>
-                    <p class="text-muted small">Mật khẩu mới tối thiểu 8 ký tự, gồm chữ, số và ký tự đặc biệt.</p>
-                    <button class="btn btn-outline-primary" type="submit" disabled="@savingPassword">@(savingPassword ? "Đang cập nhật..." : "Đổi mật khẩu")</button>
+
+                    <div class="mb-3">
+                        <label class="form-label">Mật khẩu hiện tại</label>
+                        <InputText class="form-control" type="password"
+                                   @bind-Value="password.CurrentPassword" />
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label">Mật khẩu mới</label>
+                        <InputText class="form-control" type="password"
+                                   @bind-Value="password.NewPassword" />
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label">Xác nhận mật khẩu mới</label>
+                        <InputText class="form-control" type="password"
+                                   @bind-Value="password.ConfirmPassword" />
+                    </div>
+
+                    <p class="text-muted small">
+                        Mật khẩu mới tối thiểu 8 ký tự, gồm chữ, số và ký tự đặc biệt.
+                    </p>
+
+                    <button class="btn btn-outline-primary" type="submit"
+                            disabled="@savingPassword">
+                        @(savingPassword ? "Đang cập nhật..." : "Đổi mật khẩu")
+                    </button>
                 </EditForm>
             </div>
         </div>
-        <div class="card mt-4"><div class="card-body">
-            <div class="small text-muted mb-1">Trạng thái tài khoản</div>
-            <span class="jp-chip @(profile!.Status == "Active" ? "ok" : "")">@StatusLabel(profile!.Status)</span>
-            <div class="small text-muted mt-3">Mã tài khoản</div><code class="small">@profile!.Id</code>
-        </div></div>
+
+        <div class="card mt-4">
+            <div class="card-body">
+                <div class="small text-muted mb-1">Trạng thái tài khoản</div>
+                <span class="jp-chip @(profile!.Status == "Active" ? "ok" : "")">
+                    @StatusLabel(profile!.Status)
+                </span>
+
+                <div class="small text-muted mt-3">Mã tài khoản</div>
+                <code class="small">@profile!.Id</code>
+            </div>
+        </div>
     </div>;
 
     private static string StatusLabel(string status) => status switch
     {
-        "Active" => "Đang hoạt động", "Locked" => "Đã khóa", "PendingVerification" => "Chờ xác minh", _ => status
+        "Active" => "Đang hoạt động",
+        "Locked" => "Đã khóa",
+        "PendingVerification" => "Chờ xác minh",
+        _ => status
     };
 
     protected override async Task OnInitializedAsync()
     {
-        try { profile = await Http.GetFromJsonAsync<ProfileModel>("api/v1/users/me"); Recheck(); }
-        catch (Exception ex) { error = "Không tải được hồ sơ: " + ex.Message; }
-        finally { loading = false; }
+        try
+        {
+            profile = await Http.GetFromJsonAsync<ProfileModel>("api/v1/users/me");
+            Recheck();
+        }
+        catch (Exception ex)
+        {
+            error = "Không tải được hồ sơ: " + ex.Message;
+        }
+        finally
+        {
+            loading = false;
+        }
     }
 
     private async Task SaveProfile()
     {
-        if (profile is null) return;
-        savingProfile = true; message = error = null;
+        if (profile is null)
+            return;
+
+        savingProfile = true;
+        message = error = null;
+
         try
         {
             object body = isFreelancer
-                ? new { profile.FullName, profile.Phone, profile.Skills, profile.Bio, profile.Experiences, profile.Educations, profile.RawCvText }
-                : new { profile.FullName, profile.Phone, profile.Skills, profile.Bio };
+                ? new
+                {
+                    profile.FullName,
+                    profile.Phone,
+                    profile.Skills,
+                    profile.Bio,
+                    profile.Experiences,
+                    profile.Educations,
+                    profile.RawCvText,
+                    profile.DesiredBudgetMin,
+                    profile.DesiredBudgetMax
+                }
+                : new
+                {
+                    profile.FullName,
+                    profile.Phone,
+                    profile.Skills,
+                    profile.Bio
+                };
+
             var response = await Http.PutAsJsonAsync("api/v1/users/me", body);
-            if (!response.IsSuccessStatusCode) { error = await AuthService.ReadError(response); return; }
+
+            if (!response.IsSuccessStatusCode)
+            {
+                error = await AuthService.ReadError(response);
+                return;
+            }
+
             message = "Cập nhật hồ sơ thành công.";
-            warning = null; aiFilled.Clear();
+            warning = null;
+            aiFilled.Clear();
+
             var saved = await Http.GetFromJsonAsync<ProfileModel>("api/v1/users/me");
-            if (saved is not null) profile = saved;
+
+            if (saved is not null)
+                profile = saved;
+
             Recheck();
         }
-        catch (HttpRequestException) { error = "Không kết nối được máy chủ."; }
-        finally { savingProfile = false; }
+        catch (HttpRequestException)
+        {
+            error = "Không kết nối được máy chủ.";
+        }
+        finally
+        {
+            savingProfile = false;
+        }
     }
 
     private async Task ChangePassword()
     {
         message = error = null;
-        if (password.NewPassword != password.ConfirmPassword) { error = "Mật khẩu xác nhận không khớp."; return; }
+
+        if (password.NewPassword != password.ConfirmPassword)
+        {
+            error = "Mật khẩu xác nhận không khớp.";
+            return;
+        }
+
         savingPassword = true;
+
         try
         {
-            var response = await Http.PutAsJsonAsync("api/v1/users/me/password", new { password.CurrentPassword, password.NewPassword });
-            if (!response.IsSuccessStatusCode) { error = await AuthService.ReadError(response); return; }
+            var response = await Http.PutAsJsonAsync(
+                "api/v1/users/me/password",
+                new
+                {
+                    password.CurrentPassword,
+                    password.NewPassword
+                });
+
+            if (!response.IsSuccessStatusCode)
+            {
+                error = await AuthService.ReadError(response);
+                return;
+            }
+
             message = "Đổi mật khẩu thành công.";
-            password.CurrentPassword = password.NewPassword = password.ConfirmPassword = "";
+
+            password.CurrentPassword =
+                password.NewPassword =
+                password.ConfirmPassword = "";
         }
-        catch (HttpRequestException) { error = "Không kết nối được máy chủ."; }
-        finally { savingPassword = false; }
+        catch (HttpRequestException)
+        {
+            error = "Không kết nối được máy chủ.";
+        }
+        finally
+        {
+            savingPassword = false;
+        }
     }
 
-    private sealed class ProfileModel
+    private sealed class ProfileModel : IValidatableObject
     {
         public Guid Id { get; set; }
         public string Email { get; set; } = "";
         public string Role { get; set; } = "";
         public string Status { get; set; } = "";
         public bool IsVerified { get; set; }
+
         public string FullName { get; set; } = "";
         public string? Phone { get; set; }
         public string? Skills { get; set; }
         public string? Bio { get; set; }
+
+        public decimal? DesiredBudgetMin { get; set; }
+        public decimal? DesiredBudgetMax { get; set; }
+
         public List<ExperienceDto> Experiences { get; set; } = new();
         public List<EducationDto> Educations { get; set; } = new();
         public string? RawCvText { get; set; }
+
+        public IEnumerable<ValidationResult> Validate(
+            ValidationContext validationContext)
+        {
+            if (DesiredBudgetMin.HasValue && DesiredBudgetMin.Value <= 0)
+            {
+                yield return new ValidationResult(
+                    "Ngân sách tối thiểu phải lớn hơn 0.",
+                    [nameof(DesiredBudgetMin)]);
+            }
+
+            if (DesiredBudgetMax.HasValue && DesiredBudgetMax.Value <= 0)
+            {
+                yield return new ValidationResult(
+                    "Ngân sách tối đa phải lớn hơn 0.",
+                    [nameof(DesiredBudgetMax)]);
+            }
+
+            if (DesiredBudgetMin.HasValue &&
+                DesiredBudgetMax.HasValue &&
+                DesiredBudgetMin.Value > DesiredBudgetMax.Value)
+            {
+                yield return new ValidationResult(
+                    "Ngân sách tối thiểu không được lớn hơn ngân sách tối đa.",
+                    [nameof(DesiredBudgetMin), nameof(DesiredBudgetMax)]);
+            }
+        }
     }
 
     private sealed class PasswordModel
     {
-        [System.ComponentModel.DataAnnotations.Required(ErrorMessage = "Vui lòng nhập mật khẩu hiện tại.")]
+        [Required(ErrorMessage = "Vui lòng nhập mật khẩu hiện tại.")]
         public string CurrentPassword { get; set; } = "";
-        [System.ComponentModel.DataAnnotations.Required(ErrorMessage = "Vui lòng nhập mật khẩu mới.")]
-        [System.ComponentModel.DataAnnotations.MinLength(8, ErrorMessage = "Mật khẩu mới phải có ít nhất 8 ký tự.")]
+
+        [Required(ErrorMessage = "Vui lòng nhập mật khẩu mới.")]
+        [MinLength(8, ErrorMessage = "Mật khẩu mới phải có ít nhất 8 ký tự.")]
         public string NewPassword { get; set; } = "";
-        [System.ComponentModel.DataAnnotations.Required(ErrorMessage = "Vui lòng xác nhận mật khẩu mới.")]
+
+        [Required(ErrorMessage = "Vui lòng xác nhận mật khẩu mới.")]
         public string ConfirmPassword { get; set; } = "";
     }
 }

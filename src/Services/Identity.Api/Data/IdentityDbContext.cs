@@ -1,3 +1,4 @@
+
 using Microsoft.EntityFrameworkCore;
 using Shared.Infrastructure.Outbox;
 
@@ -24,14 +25,27 @@ public class IdentityDbContext(DbContextOptions<IdentityDbContext> options)
             e.Property(x => x.Status).HasMaxLength(30);
             e.HasOne(x => x.Profile).WithOne().HasForeignKey<Profile>(p => p.UserId);
         });
-        b.Entity<Profile>().Property(x => x.FullName).HasMaxLength(100);
+
+        b.Entity<Profile>(e =>
+        {
+            e.Property(x => x.FullName).HasMaxLength(100);
+
+            e.Property(x => x.DesiredBudgetMin)
+                .HasPrecision(18, 2);
+
+            e.Property(x => x.DesiredBudgetMax)
+                .HasPrecision(18, 2);
+        });
+
         b.Entity<EmailOtp>().HasIndex(x => x.UserId);
+
         b.Entity<UserSkill>(e =>
         {
             e.Property(x => x.Name).HasMaxLength(100);
             e.HasIndex(x => x.UserId);
             e.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
         });
+
         b.Entity<UserExperience>(e =>
         {
             e.Property(x => x.Company).HasMaxLength(200);
@@ -42,6 +56,7 @@ public class IdentityDbContext(DbContextOptions<IdentityDbContext> options)
             e.HasIndex(x => x.UserId);
             e.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
         });
+
         b.Entity<UserEducation>(e =>
         {
             e.Property(x => x.School).HasMaxLength(200);
@@ -50,6 +65,7 @@ public class IdentityDbContext(DbContextOptions<IdentityDbContext> options)
             e.HasIndex(x => x.UserId);
             e.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
         });
+
         b.Entity<OutboxMessage>(e =>
         {
             e.Property(x => x.EventType).HasMaxLength(100);

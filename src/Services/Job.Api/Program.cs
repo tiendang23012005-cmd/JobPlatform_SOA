@@ -1,5 +1,8 @@
+
 using Job.Api.Services;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Http.Resilience;
+using Polly;
 using Job.Api.Data;
 using Shared.Infrastructure.Extensions;
 
@@ -24,18 +27,46 @@ builder.Services.AddJobPlatformAuth(builder.Configuration);
 // RabbitMQ và Outbox
 builder.Services.AddRabbitMq(builder.Configuration);
 builder.Services.AddOutboxPublisher<JobDbContext>();
-builder.Services.AddHttpClient<IdentityClient>(client =>
-{
-    client.BaseAddress = new Uri(
-        builder.Configuration["Services:Identity"]
-        ?? "http://localhost:5001/");
 
-    client.Timeout = TimeSpan.FromSeconds(5);
-});
+// Identity API HTTP Client with Polly resilience
+builder.Services
+    .AddHttpClient<IdentityClient>(client =>
+    {
+        client.BaseAddress = new Uri(
+            builder.Configuration["Services:Identity"]
+            ?? "http://localhost:5001/");
+
+        // Timeout được quản lý bởi Polly.
+        client.Timeout = Timeout.InfiniteTimeSpan;
+    })
+    .AddStandardResilienceHandler(options =>
+    {
+        // Retry
+        options.Retry.MaxRetryAttempts = 2;
+        options.Retry.Delay = TimeSpan.FromMilliseconds(200);
+        options.Retry.BackoffType = DelayBackoffType.Exponential;
+        options.Retry.UseJitter = true;
+
+        // Timeout cho mỗi lần gọi
+        options.AttemptTimeout.Timeout =
+            TimeSpan.FromSeconds(3);
+
+        // Tổng timeout cho toàn bộ request
+        options.TotalRequestTimeout.Timeout =
+            TimeSpan.FromSeconds(8);
+
+        // Circuit breaker
+        options.CircuitBreaker.FailureRatio = 0.5;
+        options.CircuitBreaker.MinimumThroughput = 5;
+        options.CircuitBreaker.SamplingDuration =
+            TimeSpan.FromSeconds(30);
+        options.CircuitBreaker.BreakDuration =
+            TimeSpan.FromSeconds(15);
+    });
 
 var app = builder.Build();
 
-// Tự động áp dụng migration
+// Automatically apply migrations
 if (app.Configuration.GetValue("Database:AutoMigrate", true))
 {
     using var scope = app.Services.CreateScope();
@@ -56,7 +87,7 @@ if (app.Configuration.GetValue("Database:AutoMigrate", true))
         catch (Exception ex)
         {
             log.LogWarning(
-                "Chưa kết nối được CSDL (lần {Try}/10): {Msg}",
+                "Database connection attempt {Try}/10 failed: {Msg}",
                 i, ex.Message);
 
             if (i == 10)

@@ -1,3 +1,4 @@
+
 using Microsoft.EntityFrameworkCore;
 using Shared.Infrastructure.Outbox;
 using JobEntity = Job.Api.Entities.Job;
@@ -48,6 +49,10 @@ public class JobDbContext(
 
             e.Property(x => x.BudgetMax)
                 .HasPrecision(18, 2);
+
+            e.Property(x => x.RequiredExperienceYears)
+                .IsRequired()
+                .HasDefaultValue(0);
 
             e.Property(x => x.Status)
                 .HasConversion<string>()
