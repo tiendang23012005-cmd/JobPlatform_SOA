@@ -1,5 +1,5 @@
-namespace Client.Blazor.Services;
 
+namespace Client.Blazor.Services;
 
 public record MenuItem(string Icon, string Text, string Href, bool Exact = false);
 public record MenuSection(string Title, MenuItem[] Items);
@@ -50,10 +50,17 @@ public static class Ui
 
     public static string TimeAgo(DateTime utc)
     {
-        var d = DateTime.UtcNow - utc.ToUniversalTime();
+        // Chuẩn hóa thời gian UTC, tránh lệch múi giờ.
+        utc = utc.Kind == DateTimeKind.Unspecified
+            ? DateTime.SpecifyKind(utc, DateTimeKind.Utc)
+            : utc.ToUniversalTime();
+
+        var d = DateTime.UtcNow - utc;
+
         if (d.TotalMinutes < 1) return "Vừa xong";
         if (d.TotalMinutes < 60) return $"{(int)d.TotalMinutes} phút trước";
         if (d.TotalHours < 24) return $"{(int)d.TotalHours} giờ trước";
+
         return utc.ToLocalTime().ToString("dd/MM/yyyy HH:mm");
     }
 }
